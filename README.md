@@ -21,6 +21,10 @@ Le script [`appliquer.py`](appliquer.py) modifie quatre endroits, et rien d'autr
 | `flutter/android/app/src/main/AndroidManifest.xml` | libellés de l'application et du service de saisie |
 | `flutter/android/app/src/main/res/values/strings.xml` | textes qui citent le nom de l'application |
 
+Le script [`icones.py`](icones.py) remplace les icônes de l'application (icône classique, ronde, adaptative et
+icône de notification, cinq densités) par le logo `icone/logo-cdip.png` ; avec `--play <dossier>`, il produit aussi
+les visuels de la fiche Google Play (icône 512 x 512 et graphique 1024 x 500). Il demande Pillow.
+
 Le serveur d'identification et sa clé publique ne sont pas publiés ici : ils sont fournis à la compilation
 par les variables d'environnement `RD_HOST` et `RD_KEY`. Le serveur lui-même est le serveur standard de
 RustDesk (`rustdesk-server`), non modifié.
@@ -50,6 +54,9 @@ RustDesk (`rustdesk-server`), non modifié.
 4. Signer le résultat avec votre propre clé : la clé de signature de l'éditeur n'est pas publiée.
 
 ## Licence
+
+**Exception : le logo.** Le fichier `icone/logo-cdip.png` est le logo du CDIP, une marque du CDIP : il n'est
+pas couvert par la licence ci-dessous et ne peut pas être réutilisé pour un autre produit.
 
 Les fichiers de ce dépôt sont publiés sous licence **GNU Affero General Public License v3.0 uniquement**
 (`AGPL-3.0-only`, voir [`LICENSE`](LICENSE)), comme RustDesk. Copyright (C) 2026 CDIP. Toute personne qui reçoit l'application peut obtenir ici les
