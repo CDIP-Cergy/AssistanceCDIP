@@ -1,0 +1,56 @@
+# Assistance CDIP
+
+Client Android d'assistance à distance du CDIP, publié sur Google Play sous le nom **Assistance CDIP**
+(paquet `com.cdip.assistance`).
+
+C'est le client Android de [RustDesk](https://github.com/rustdesk/rustdesk) (licence **AGPL-3.0**), avec
+quelques modifications de configuration. Ce dépôt contient **uniquement ces modifications** : il ne reprend
+pas le code de RustDesk, qui reste celui de son éditeur. Ce projet n'est ni affilié à l'éditeur de RustDesk
+ni approuvé par lui ; « RustDesk » est une marque de son propriétaire.
+
+Version de référence : RustDesk [1.5.3](https://github.com/rustdesk/rustdesk/releases/tag/1.5.3).
+
+## Ce qui est modifié
+
+Le script [`appliquer.py`](appliquer.py) modifie quatre endroits, et rien d'autre :
+
+| Fichier de RustDesk | Modification |
+|---|---|
+| `libs/hbb_common/src/config.rs` | serveur d'identification par défaut, clé publique du serveur, nom de l'application |
+| `flutter/android/app/build.gradle` | `applicationId` = `com.cdip.assistance` (le `namespace` du code est inchangé) |
+| `flutter/android/app/src/main/AndroidManifest.xml` | libellés de l'application et du service de saisie |
+| `flutter/android/app/src/main/res/values/strings.xml` | textes qui citent le nom de l'application |
+
+Le serveur d'identification et sa clé publique ne sont pas publiés ici : ils sont fournis à la compilation
+par les variables d'environnement `RD_HOST` et `RD_KEY`. Le serveur lui-même est le serveur standard de
+RustDesk (`rustdesk-server`), non modifié.
+
+## Compiler
+
+1. Cloner RustDesk à la version voulue, avec ses sous-modules :
+
+   ```
+   git clone --branch 1.5.3 --recurse-submodules https://github.com/rustdesk/rustdesk
+   ```
+
+2. Appliquer les modifications, depuis la racine du clone :
+
+   ```
+   RD_HOST=<hôte du serveur> RD_KEY=<clé publique du serveur> python3 /chemin/vers/appliquer.py .
+   ```
+
+   Variables facultatives : `APP_LABEL` (défaut `Assistance CDIP`), `APP_ID` (défaut `com.cdip.assistance`).
+
+3. Compiler l'application Android comme le fait la compilation officielle de RustDesk pour la même version
+   (fichiers `.github/workflows/flutter-build.yml` et `bridge.yml` de RustDesk) : génération du pont
+   `flutter_rust_bridge`, dépendances `vcpkg`, bibliothèque Rust par `cargo-ndk`, puis
+   `flutter build appbundle` (ou `flutter build apk`). Pour la version 1.5.3 : Flutter 3.24.5 (pont :
+   3.22.3), Rust 1.75, NDK r28c, `cargo-ndk` 3.1.2.
+
+4. Signer le résultat avec votre propre clé : la clé de signature de l'éditeur n'est pas publiée.
+
+## Licence
+
+Les fichiers de ce dépôt sont publiés sous licence **GNU Affero General Public License v3.0 uniquement**
+(`AGPL-3.0-only`, voir [`LICENSE`](LICENSE)), comme RustDesk. Copyright (C) 2026 CDIP. Toute personne qui reçoit l'application peut obtenir ici les
+modifications apportées, et les sources de RustDesk sont celles de l'éditeur, à la version indiquée.
