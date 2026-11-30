@@ -22,7 +22,9 @@ Ce que le script modifie (rien d'autre) :
   2. flutter/android/app/build.gradle : applicationId (le namespace du code reste inchangé) et minSdkVersion
      (24 : exigé par la protection automatique de Google Play) ;
   3. flutter/android/app/src/main/AndroidManifest.xml : libellés de l'application et du service de saisie ;
-  4. flutter/android/app/src/main/res/values/strings.xml : textes qui citent le nom de l'application.
+  4. flutter/android/app/src/main/res/values/strings.xml : textes qui citent le nom de l'application ;
+  5. flutter/lib/models/server_model.dart : démarrage du service simplifié pour les personnes âgées (voir
+     corriger_demarrage_service) : aucune demande de dossier, saisie à distance proposée dès le démarrage.
 
 Le script s'arrête avec une erreur si un motif attendu est absent : une autre version de RustDesk
 demande de vérifier les modifications avant de les appliquer.
@@ -39,6 +41,82 @@ def lire(chemin: pathlib.Path) -> str:
 
 def ecrire(chemin: pathlib.Path, texte: str) -> None:
     chemin.write_text(texte, encoding="utf-8")
+
+
+def remplacer_une_fois(texte: str, ancien: str, nouveau: str, etiquette: str) -> str:
+    assert texte.count(ancien) == 1, "motif introuvable ou multiple dans server_model.dart : " + etiquette
+    return texte.replace(ancien, nouveau)
+
+
+def corriger_demarrage_service(racine: pathlib.Path) -> None:
+    """Démarrage du service d'assistance sans question de dossier, saisie à distance proposée d'emblée.
+
+    RustDesk 1.5.3 demande, à chaque premier démarrage du service, de choisir un dossier pour les journaux
+    puis un dossier de partage de fichiers, et remet la saisie à distance sur « non » à chaque lancement.
+    Pour une personne âgée seule devant sa tablette, ce parcours est un obstacle : ici,
+      - le dossier de partage de fichiers est celui de l'application (espace de travail), préparé sans question ;
+      - les journaux dans un dossier choisi par l'utilisateur ne sont pas activés (il reste les journaux système) ;
+      - la saisie à distance est autorisée par défaut ;
+      - si le service d'accessibilité Android (qui exécute la saisie) n'est pas encore activé, l'explication et le
+        bouton qui ouvre ses réglages s'affichent d'eux-mêmes après le démarrage du service.
+    """
+    chemin = racine / "flutter/lib/models/server_model.dart"
+    s = chemin.read_text(encoding="utf-8")
+    s = remplacer_une_fois(
+        s,
+        "      if (isAndroid) {\n"
+        "        try {\n"
+        "          await AndroidDocuments.requireLogFolder();\n"
+        "          await showAndroidFileTransferSetup(gFFI);\n"
+        "        } catch (_) {\n"
+        "          debugPrint('Folder setup failed; continuing service startup');\n"
+        "        }\n"
+        "      }\n",
+        "      if (isAndroid) {\n"
+        "        try {\n"
+        "          // Assistance CDIP : dossier de partage de l'application, sans rien demander\n"
+        "          await AndroidDocuments.workspace(share: true);\n"
+        "        } catch (_) {\n"
+        "          debugPrint('Folder setup failed; continuing service startup');\n"
+        "        }\n"
+        "      }\n",
+        "demande de dossier",
+    )
+    s = remplacer_une_fois(
+        s,
+        "    // Initial keyboard status is off on mobile\n"
+        "    if (isMobile) {\n"
+        "      bind.mainSetOption(key: kOptionEnableKeyboard, value: 'N');\n"
+        "    }\n",
+        "    // Assistance CDIP : saisie a distance autorisee par defaut (l'etat reel depend du service d'accessibilite)\n"
+        "    if (isMobile) {\n"
+        "      bind.mainSetOption(key: kOptionEnableKeyboard, value: 'Y');\n"
+        "    }\n",
+        "saisie par défaut",
+    )
+    s = remplacer_une_fois(
+        s,
+        "    await bind.mainStartService();\n"
+        "    updateClientState();\n"
+        "    if (isAndroid) {\n"
+        "      androidUpdatekeepScreenOn();\n"
+        "    }\n",
+        "    await bind.mainStartService();\n"
+        "    updateClientState();\n"
+        "    if (isAndroid) {\n"
+        "      androidUpdatekeepScreenOn();\n"
+        "    }\n"
+        "    // Assistance CDIP : saisie a distance pas encore activee -> explication et acces direct aux reglages\n"
+        "    if (isAndroid && !_inputOk) {\n"
+        "      Future.delayed(const Duration(seconds: 2), () {\n"
+        "        if (_isStart && !_inputOk && parent.target != null) {\n"
+        "          showInputWarnAlert(parent.target!);\n"
+        "        }\n"
+        "      });\n"
+        "    }\n",
+        "invite de la saisie après démarrage",
+    )
+    chemin.write_text(s, encoding="utf-8")
 
 
 def main() -> None:
@@ -90,6 +168,9 @@ def main() -> None:
     s = lire(textes)
     assert "RustDesk" in s, "strings.xml inattendu"
     ecrire(textes, s.replace("RustDesk", nom))
+
+    # 5. démarrage du service sans demande de dossier, saisie à distance proposée d'emblée
+    corriger_demarrage_service(racine)
 
     print("modifications appliquées : serveur, clé, nom « %s », paquet %s, Android %s minimum" % (nom, paquet, sdk_min))
 

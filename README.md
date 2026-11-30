@@ -12,7 +12,7 @@ Version de référence : RustDesk [1.5.3](https://github.com/rustdesk/rustdesk/r
 
 ## Ce qui est modifié
 
-Le script [`appliquer.py`](appliquer.py) modifie quatre endroits, et rien d'autre :
+Le script [`appliquer.py`](appliquer.py) modifie cinq endroits, et rien d'autre :
 
 | Fichier de RustDesk | Modification |
 |---|---|
@@ -20,6 +20,7 @@ Le script [`appliquer.py`](appliquer.py) modifie quatre endroits, et rien d'autr
 | `flutter/android/app/build.gradle` | `applicationId` = `com.cdip.assistance` (le `namespace` du code est inchangé) ; `minSdkVersion` 24 (Android 7.0), exigé par la protection automatique de Google Play |
 | `flutter/android/app/src/main/AndroidManifest.xml` | libellés de l'application et du service de saisie |
 | `flutter/android/app/src/main/res/values/strings.xml` | textes qui citent le nom de l'application |
+| `flutter/lib/models/server_model.dart` | démarrage du service sans demande de dossier (dossier de partage de l'application), saisie à distance autorisée par défaut, explication d'activation de l'accessibilité proposée d'emblée |
 
 Le script [`icones.py`](icones.py) remplace les icônes de l'application (icône classique, ronde, adaptative et
 icône de notification, cinq densités) par le logo `icone/logo-cdip.png` ; avec `--play <dossier>`, il produit aussi
