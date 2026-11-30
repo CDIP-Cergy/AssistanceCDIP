@@ -32,7 +32,9 @@ Ce que le script modifie (rien d'autre) :
      site de l'éditeur, seulement la mention légale que la licence AGPL-3.0 impose ;
   9. flutter/lib/mobile/pages/settings_page.dart : réglages réseau et avancés retirés, version affichée propre à
      l'application (variable VERSION_LABEL) ;
- 10. libs/hbb_common/src/config.rs : « Afficher le curseur distant » et « Suivre le curseur distant » activés par défaut.
+ 10. libs/hbb_common/src/config.rs : « Afficher le curseur distant » et « Suivre le curseur distant » activés par défaut ;
+ 11. flutter/lib/models/server_model.dart et flutter/lib/mobile/pages/home_page.dart : service de partage d'écran
+     démarré dès l'ouverture de l'application (« Capture de l'écran » activée après l'accord d'Android).
 
 Le script s'arrête avec une erreur si un motif attendu est absent : une autre version de RustDesk
 demande de vérifier les modifications avant de les appliquer.
@@ -266,6 +268,69 @@ def corriger_curseur(racine: pathlib.Path) -> None:
     ecrire(config, s)
 
 
+def corriger_demarrage_auto(racine: pathlib.Path) -> None:
+    """Service de partage d'écran démarré dès l'ouverture de l'application.
+
+    Sans service démarré, la tablette accepte la connexion de l'aidant mais n'envoie aucune image : l'aidant reste
+    devant un écran noir. Ici, à l'ouverture de l'application (une fois par lancement), si le service ne tourne pas
+    déjà, il démarre seul, sans la fenêtre d'avertissement de RustDesk : il ne reste à la personne qu'à accepter la
+    demande de capture d'écran d'Android, qu'aucune application ne peut contourner. « Capture de l'écran » est alors
+    activée. Si la personne refuse, le service s'arrête et le bouton « Démarrer le service » reste disponible.
+    """
+    modele = racine / "flutter/lib/models/server_model.dart"
+    s = lire(modele)
+    s = remplacer_exactement(
+        s,
+        "  /// Stop the screen sharing service.\n",
+        "  // Assistance CDIP : demarrage automatique du service a l'ouverture de l'application (une fois par lancement)\n"
+        "  static bool _demarrageAutoFait = false;\n"
+        "  Future<void> demarrerAutomatiquement() async {\n"
+        "    if (!isAndroid || _demarrageAutoFait) return;\n"
+        "    _demarrageAutoFait = true;\n"
+        "    // service deja en marche (application rouverte) : Android le signale par on_state_changed\n"
+        "    await parent.target?.invokeMethod(\"check_service\");\n"
+        "    await Future.delayed(const Duration(milliseconds: 1500));\n"
+        "    if (_isStart) return;\n"
+        "    try {\n"
+        "      await AndroidDocuments.workspace(share: true);\n"
+        "    } catch (_) {\n"
+        "      debugPrint('Folder setup failed; continuing service startup');\n"
+        "    }\n"
+        "    await checkRequestNotificationPermission();\n"
+        "    if (bind.mainGetLocalOption(key: kOptionDisableFloatingWindow) != 'Y') {\n"
+        "      await checkFloatingWindowPermission();\n"
+        "    }\n"
+        "    if (!_isStart) {\n"
+        "      await startService();\n"
+        "    }\n"
+        "  }\n"
+        "\n"
+        "  /// Stop the screen sharing service.\n",
+        "démarrage automatique du service (server_model.dart)")
+    ecrire(modele, s)
+
+    accueil = racine / "flutter/lib/mobile/pages/home_page.dart"
+    s = lire(accueil)
+    s = remplacer_exactement(
+        s,
+        "  void initState() {\n"
+        "    super.initState();\n"
+        "    initPages();\n"
+        "  }\n",
+        "  void initState() {\n"
+        "    super.initState();\n"
+        "    initPages();\n"
+        "    // Assistance CDIP : partage d'ecran demarre des l'ouverture de l'application\n"
+        "    if (isAndroid) {\n"
+        "      WidgetsBinding.instance.addPostFrameCallback((_) {\n"
+        "        gFFI.serverModel.demarrerAutomatiquement();\n"
+        "      });\n"
+        "    }\n"
+        "  }\n",
+        "démarrage automatique du service (home_page.dart)")
+    ecrire(accueil, s)
+
+
 def remplacer_exactement(texte: str, ancien: str, nouveau: str, etiquette: str) -> str:
     assert texte.count(ancien) == 1, "motif introuvable ou multiple : " + etiquette
     return texte.replace(ancien, nouveau)
@@ -340,6 +405,9 @@ def main() -> None:
 
     # 10. curseur distant affiché et suivi par défaut
     corriger_curseur(racine)
+
+    # 11. service de partage d'écran démarré dès l'ouverture de l'application
+    corriger_demarrage_auto(racine)
 
     print("modifications appliquées : serveur, clé, nom « %s », paquet %s, Android %s minimum" % (nom, paquet, sdk_min))
 
