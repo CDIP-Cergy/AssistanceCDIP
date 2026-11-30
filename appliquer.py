@@ -31,7 +31,8 @@ Ce que le script modifie (rien d'autre) :
   8. rubrique et fenêtre « À propos », lien « Propulsé par », bandeau de mise à jour : plus de mention ni de lien du
      site de l'éditeur, seulement la mention légale que la licence AGPL-3.0 impose ;
   9. flutter/lib/mobile/pages/settings_page.dart : réglages réseau et avancés retirés, version affichée propre à
-     l'application (variable VERSION_LABEL).
+     l'application (variable VERSION_LABEL) ;
+ 10. libs/hbb_common/src/config.rs : « Afficher le curseur distant » et « Suivre le curseur distant » activés par défaut.
 
 Le script s'arrête avec une erreur si un motif attendu est absent : une autre version de RustDesk
 demande de vérifier les modifications avant de les appliquer.
@@ -246,6 +247,25 @@ def corriger_reglages(racine: pathlib.Path, etiquette: str) -> None:
     ecrire(reglages, s)
 
 
+def corriger_curseur(racine: pathlib.Path) -> None:
+    """« Afficher le curseur distant » et « Suivre le curseur distant » activés par défaut.
+
+    Ces deux options d'affichage de session sont lues dans les valeurs par défaut de l'utilisateur
+    (UserDefaultConfig) : sans valeur enregistrée, elles valent « Y ». Une personne qui les désactive garde sa
+    préférence (la valeur enregistrée est alors « N » ou vide).
+    """
+    config = racine / "libs/hbb_common/src/config.rs"
+    s = lire(config)
+    assert "show_remote_cursor\" | \"follow_remote_cursor" not in s, "curseur distant déjà modifié dans config.rs"
+    s = remplacer_exactement(
+        s,
+        "            keys::OPTION_TRACKPAD_SPEED => self.get_num_string(key, 100, 10, 1000),\n",
+        "            keys::OPTION_TRACKPAD_SPEED => self.get_num_string(key, 100, 10, 1000),\n"
+        "            \"show_remote_cursor\" | \"follow_remote_cursor\" => self.get_string(key, \"Y\", vec![\"\", \"N\"]),\n",
+        "valeurs par défaut du curseur distant")
+    ecrire(config, s)
+
+
 def remplacer_exactement(texte: str, ancien: str, nouveau: str, etiquette: str) -> str:
     assert texte.count(ancien) == 1, "motif introuvable ou multiple : " + etiquette
     return texte.replace(ancien, nouveau)
@@ -317,6 +337,9 @@ def main() -> None:
 
     # 9. page Paramètres épurée, numéro de version de l'application
     corriger_reglages(racine, os.environ.get("VERSION_LABEL", "").strip())
+
+    # 10. curseur distant affiché et suivi par défaut
+    corriger_curseur(racine)
 
     print("modifications appliquées : serveur, clé, nom « %s », paquet %s, Android %s minimum" % (nom, paquet, sdk_min))
 

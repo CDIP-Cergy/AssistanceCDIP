@@ -12,11 +12,12 @@ Version de référence : RustDesk [1.5.3](https://github.com/rustdesk/rustdesk/r
 
 ## Ce qui est modifié
 
-Le script [`appliquer.py`](appliquer.py) modifie treize endroits, et rien d'autre :
+Le script [`appliquer.py`](appliquer.py) modifie quatorze endroits, et rien d'autre :
 
 | Fichier de RustDesk | Modification |
 |---|---|
 | `libs/hbb_common/src/config.rs` | serveur d'identification par défaut, clé publique du serveur, nom de l'application |
+| `libs/hbb_common/src/config.rs` (suite) | « Afficher le curseur distant » et « Suivre le curseur distant » activés par défaut |
 | `flutter/android/app/build.gradle` | `applicationId` = `com.cdip.assistance` (le `namespace` du code est inchangé) ; `minSdkVersion` 24 (Android 7.0), exigé par la protection automatique de Google Play |
 | `flutter/android/app/src/main/AndroidManifest.xml` | libellés de l'application et du service de saisie |
 | `flutter/android/app/src/main/res/values/strings.xml` | textes qui citent le nom de l'application |
