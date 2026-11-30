@@ -25,7 +25,9 @@ Ce que le script modifie (rien d'autre) :
   4. flutter/android/app/src/main/res/values/strings.xml : textes qui citent le nom de l'application ;
   5. flutter/lib/models/server_model.dart : démarrage du service simplifié pour les personnes âgées (voir
      corriger_demarrage_service) : aucune demande de dossier, saisie à distance proposée dès le démarrage ;
-  6. notification du service, message au démarrage et textes français (src/lang/fr.rs) : nom de l'application.
+  6. notification du service, message au démarrage et textes français (src/lang/fr.rs) : nom de l'application ;
+  7. flutter/lib/models/peer_tab_model.dart et flutter/lib/mobile/pages/settings_page.dart : application sans compte
+     (ni carnet d'adresses, ni appareils accessibles, ni connexion).
 
 Le script s'arrête avec une erreur si un motif attendu est absent : une autre version de RustDesk
 demande de vérifier les modifications avant de les appliquer.
@@ -152,6 +154,27 @@ def corriger_noms_visibles(racine: pathlib.Path, nom: str) -> None:
     ecrire(fr, "\n".join(lignes))
 
 
+def corriger_sans_compte(racine: pathlib.Path) -> None:
+    """Application utilisable sans aucun compte : plus de carnet d'adresses, plus d'« appareils accessibles »,
+    plus de connexion à un compte dans les réglages.
+
+    Le carnet d'adresses et les appareils accessibles (4e et 5e icônes de l'onglet Connexion) ne servent qu'avec un
+    compte du serveur public de RustDesk et affichent un bouton « Connexion » : inutiles pour l'assistance à distance.
+    """
+    modele = racine / "flutter/lib/models/peer_tab_model.dart"
+    s = lire(modele)
+    s = remplacer_exactement(s, "    !(bind.isDisableAb() || bind.isDisableAccount()),\n",
+                             "    false, // Assistance CDIP : pas de carnet d'adresses (aucun compte)\n", "carnet d'adresses")
+    s = remplacer_exactement(s, "    !(bind.isDisableGroupPanel() || bind.isDisableAccount()),\n",
+                             "    false, // Assistance CDIP : pas d'appareils accessibles (aucun compte)\n", "appareils accessibles")
+    ecrire(modele, s)
+
+    reglages = racine / "flutter/lib/mobile/pages/settings_page.dart"
+    s = lire(reglages)
+    assert s.count("bind.isDisableAccount()") == 2, "sections de compte introuvables dans settings_page.dart"
+    ecrire(reglages, s.replace("bind.isDisableAccount()", "true"))
+
+
 def remplacer_exactement(texte: str, ancien: str, nouveau: str, etiquette: str) -> str:
     assert texte.count(ancien) == 1, "motif introuvable ou multiple : " + etiquette
     return texte.replace(ancien, nouveau)
@@ -212,6 +235,9 @@ def main() -> None:
 
     # 6. nom visible de l'application (notification, message au démarrage, textes français)
     corriger_noms_visibles(racine, nom)
+
+    # 7. application sans compte : ni carnet d'adresses, ni appareils accessibles, ni connexion
+    corriger_sans_compte(racine)
 
     print("modifications appliquées : serveur, clé, nom « %s », paquet %s, Android %s minimum" % (nom, paquet, sdk_min))
 
