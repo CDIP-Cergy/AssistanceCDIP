@@ -27,7 +27,9 @@ Ce que le script modifie (rien d'autre) :
      corriger_demarrage_service) : aucune demande de dossier, saisie à distance proposée dès le démarrage ;
   6. notification du service, message au démarrage et textes français (src/lang/fr.rs) : nom de l'application ;
   7. flutter/lib/models/peer_tab_model.dart et flutter/lib/mobile/pages/settings_page.dart : application sans compte
-     (ni carnet d'adresses, ni appareils accessibles, ni connexion).
+     (ni carnet d'adresses, ni appareils accessibles, ni connexion) ;
+  8. rubrique et fenêtre « À propos », lien « Propulsé par », bandeau de mise à jour : plus de mention ni de lien du
+     site de l'éditeur, seulement la mention légale que la licence AGPL-3.0 impose.
 
 Le script s'arrête avec une erreur si un motif attendu est absent : une autre version de RustDesk
 demande de vérifier les modifications avant de les appliquer.
@@ -175,6 +177,52 @@ def corriger_sans_compte(racine: pathlib.Path) -> None:
     ecrire(reglages, s.replace("bind.isDisableAccount()", "true"))
 
 
+MENTION_LEGALE = ("Licence GNU AGPL v3, sans garantie. Basé sur RustDesk (© Purslane Ltd.). "
+                  "Code source : github.com/CDIP-Cergy/AssistanceCDIP")
+URL_SOURCES = "https://github.com/CDIP-Cergy/AssistanceCDIP"
+
+
+def corriger_a_propos(racine: pathlib.Path, hote: str) -> None:
+    """Plus aucune mention ni lien du site de l'éditeur dans l'application ; seule reste la mention légale que
+    la licence AGPL-3.0 impose d'afficher (licence, absence de garantie, attribution, accès au code source).
+
+    - réglages : rubrique « À propos » (lien du site) et fenêtre « À propos » ; la déclaration de confidentialité
+      mène à la page du serveur du CDIP (https://<RD_HOST>/confidentialite.html : l'hôte vient de la variable
+      d'environnement RD_HOST, il n'est pas écrit dans ce dépôt) ;
+    - lien « Propulsé par … » (common.dart) masqué ;
+    - bandeau de mise à jour qui renvoie vers le site de l'éditeur : retiré (les mises à jour passent par Google Play).
+    """
+    reglages = racine / "flutter/lib/mobile/pages/settings_page.dart"
+    s = lire(reglages)
+    s = remplacer_exactement(
+        s, "\nconst url = 'https://rustdesk.com/';\n",
+        "\nconst url = '%s';\nconst _mentionLegale = '%s';\n" % (URL_SOURCES, MENTION_LEGALE), "adresse de la page À propos")
+    s = remplacer_exactement(s, "              const url = 'https://rustdesk.com/';\n",
+                             "              const url = '%s';\n" % URL_SOURCES, "adresse de la fenêtre À propos")
+    assert s.count("Text('rustdesk.com',") == 2, "texte du site introuvable dans settings_page.dart"
+    s = s.replace("Text('rustdesk.com',", "Text(_mentionLegale,")
+    s = remplacer_exactement(
+        s,
+        "                  launchUrlString('https://rustdesk.com/privacy.html'),\n",
+        "                  launchUrlString('https://%s/confidentialite.html'),\n" % hote,
+        "déclaration de confidentialité")
+    s = remplacer_exactement(s, "translate('About RustDesk')", "translate('About')", "titre de la fenêtre À propos")
+    ecrire(reglages, s)
+
+    commun = racine / "flutter/lib/common.dart"
+    s = lire(commun)
+    s = remplacer_exactement(
+        s, "  if (bind.mainGetBuildinOption(key: \"hide-powered-by-me\") == 'Y') {\n",
+        "  if (true) {\n", "lien Propulsé par")
+    ecrire(commun, s)
+
+    connexion = racine / "flutter/lib/mobile/pages/connection_page.dart"
+    s = lire(connexion)
+    s = remplacer_exactement(s, "    return updateUrl.isEmpty\n",
+                             "    return true // Assistance CDIP : mises à jour par Google Play\n", "bandeau de mise à jour")
+    ecrire(connexion, s)
+
+
 def remplacer_exactement(texte: str, ancien: str, nouveau: str, etiquette: str) -> str:
     assert texte.count(ancien) == 1, "motif introuvable ou multiple : " + etiquette
     return texte.replace(ancien, nouveau)
@@ -238,6 +286,9 @@ def main() -> None:
 
     # 7. application sans compte : ni carnet d'adresses, ni appareils accessibles, ni connexion
     corriger_sans_compte(racine)
+
+    # 8. plus de mention ni de lien du site de l'éditeur, sauf la mention légale imposée par la licence
+    corriger_a_propos(racine, hote)
 
     print("modifications appliquées : serveur, clé, nom « %s », paquet %s, Android %s minimum" % (nom, paquet, sdk_min))
 
