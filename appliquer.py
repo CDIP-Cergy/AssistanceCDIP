@@ -29,7 +29,9 @@ Ce que le script modifie (rien d'autre) :
   7. flutter/lib/models/peer_tab_model.dart et flutter/lib/mobile/pages/settings_page.dart : application sans compte
      (ni carnet d'adresses, ni appareils accessibles, ni connexion) ;
   8. rubrique et fenêtre « À propos », lien « Propulsé par », bandeau de mise à jour : plus de mention ni de lien du
-     site de l'éditeur, seulement la mention légale que la licence AGPL-3.0 impose.
+     site de l'éditeur, seulement la mention légale que la licence AGPL-3.0 impose ;
+  9. flutter/lib/mobile/pages/settings_page.dart : réglages réseau et avancés retirés, version affichée propre à
+     l'application (variable VERSION_LABEL).
 
 Le script s'arrête avec une erreur si un motif attendu est absent : une autre version de RustDesk
 demande de vérifier les modifications avant de les appliquer.
@@ -223,6 +225,27 @@ def corriger_a_propos(racine: pathlib.Path, hote: str) -> None:
     ecrire(connexion, s)
 
 
+def corriger_reglages(racine: pathlib.Path, etiquette: str) -> None:
+    """Page « Paramètres » épurée et numéro de version propre à l'application.
+
+    - Les réglages réseau (serveur d'identification et de relais, proxy, WebSocket, « hole punching »), l'accès direct
+      par adresse IP, la double authentification et les améliorations n'ont pas à être modifiables par la personne
+      aidée : un changement du serveur couperait l'assistance. On active pour cela l'option « réglages désactivés »
+      de RustDesk, qui retire aussi le bouton d'import de configuration par QR code.
+    - La version affichée n'est plus celle de RustDesk mais celle de l'application (variable VERSION_LABEL).
+    """
+    reglages = racine / "flutter/lib/mobile/pages/settings_page.dart"
+    s = lire(reglages)
+    assert s.count("bind.isDisableSettings()") == 2, "bind.isDisableSettings() introuvable dans settings_page.dart"
+    s = s.replace("bind.isDisableSettings()", "true")
+    if etiquette:
+        s = remplacer_exactement(s, 'translate("Version: ") + version', 'translate("Version: ") + \'%s\'' % etiquette,
+                                 "version de la rubrique À propos")
+        s = remplacer_exactement(s, "Text('Version: $version')", "Text('Version: %s')" % etiquette,
+                                 "version de la fenêtre À propos")
+    ecrire(reglages, s)
+
+
 def remplacer_exactement(texte: str, ancien: str, nouveau: str, etiquette: str) -> str:
     assert texte.count(ancien) == 1, "motif introuvable ou multiple : " + etiquette
     return texte.replace(ancien, nouveau)
@@ -241,6 +264,8 @@ def main() -> None:
     assert re.fullmatch(r"[A-Za-z0-9 ]{3,30}", nom), "APP_LABEL invalide (lettres, chiffres et espaces, 30 caractères au plus)"
     assert re.fullmatch(r"[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+", paquet), "APP_ID invalide"
     assert re.fullmatch(r"2[2-9]|3[0-6]", sdk_min), "MIN_SDK invalide (22 à 36)"
+    etiquette = os.environ.get("VERSION_LABEL", "").strip()
+    assert re.fullmatch(r"[0-9A-Za-z.+-]{0,20}", etiquette), "VERSION_LABEL invalide"
 
     # 1. cœur Rust : serveur, clé publique, nom
     config = racine / "libs/hbb_common/src/config.rs"
@@ -289,6 +314,9 @@ def main() -> None:
 
     # 8. plus de mention ni de lien du site de l'éditeur, sauf la mention légale imposée par la licence
     corriger_a_propos(racine, hote)
+
+    # 9. page Paramètres épurée, numéro de version de l'application
+    corriger_reglages(racine, os.environ.get("VERSION_LABEL", "").strip())
 
     print("modifications appliquées : serveur, clé, nom « %s », paquet %s, Android %s minimum" % (nom, paquet, sdk_min))
 

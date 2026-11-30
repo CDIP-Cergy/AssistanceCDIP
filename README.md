@@ -12,7 +12,7 @@ Version de référence : RustDesk [1.5.3](https://github.com/rustdesk/rustdesk/r
 
 ## Ce qui est modifié
 
-Le script [`appliquer.py`](appliquer.py) modifie douze endroits, et rien d'autre :
+Le script [`appliquer.py`](appliquer.py) modifie treize endroits, et rien d'autre :
 
 | Fichier de RustDesk | Modification |
 |---|---|
@@ -24,6 +24,7 @@ Le script [`appliquer.py`](appliquer.py) modifie douze endroits, et rien d'autre
 | `flutter/android/.../MainService.kt`, `BootReceiver.kt`, `src/lang/fr.rs` | nom de l'application dans la notification du service, le message au démarrage et les textes français |
 | `flutter/lib/models/peer_tab_model.dart`, `flutter/lib/mobile/pages/settings_page.dart` | application sans compte : plus de carnet d'adresses, d'« appareils accessibles » ni de connexion |
 | `flutter/lib/mobile/pages/settings_page.dart`, `flutter/lib/common.dart`, `flutter/lib/mobile/pages/connection_page.dart` | plus de mention ni de lien du site de l'éditeur : seule reste la mention légale imposée par la licence (AGPL-3.0) ; la déclaration de confidentialité mène à la page du serveur du CDIP ; bandeau de mise à jour retiré |
+| `flutter/lib/mobile/pages/settings_page.dart` (suite) | page Paramètres épurée (réglages réseau et avancés retirés) et version affichée propre à l'application (variable `VERSION_LABEL`) |
 
 Le script [`icones.py`](icones.py) remplace les icônes de l'application (icône classique, ronde, adaptative et
 icône de notification, cinq densités) par le logo `icone/logo-cdip.png` ; avec `--play <dossier>`, il produit aussi
