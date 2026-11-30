@@ -24,7 +24,8 @@ Ce que le script modifie (rien d'autre) :
   3. flutter/android/app/src/main/AndroidManifest.xml : libellés de l'application et du service de saisie ;
   4. flutter/android/app/src/main/res/values/strings.xml : textes qui citent le nom de l'application ;
   5. flutter/lib/models/server_model.dart : démarrage du service simplifié pour les personnes âgées (voir
-     corriger_demarrage_service) : aucune demande de dossier, saisie à distance proposée dès le démarrage.
+     corriger_demarrage_service) : aucune demande de dossier, saisie à distance proposée dès le démarrage ;
+  6. notification du service, message au démarrage et textes français (src/lang/fr.rs) : nom de l'application.
 
 Le script s'arrête avec une erreur si un motif attendu est absent : une autre version de RustDesk
 demande de vérifier les modifications avant de les appliquer.
@@ -119,6 +120,43 @@ def corriger_demarrage_service(racine: pathlib.Path) -> None:
     chemin.write_text(s, encoding="utf-8")
 
 
+def corriger_noms_visibles(racine: pathlib.Path, nom: str) -> None:
+    """Remplace « RustDesk » par le nom de l'application dans ce que voit l'utilisateur de la tablette :
+    titre et canal de la notification du service, message au démarrage de la tablette, textes français."""
+    kt = racine / "flutter/android/app/src/main/kotlin/com/carriez/flutter_hbb"
+    service = kt / "MainService.kt"
+    s = lire(service)
+    s = remplacer_exactement(s, 'const val DEFAULT_NOTIFY_TITLE = "RustDesk"',
+                             'const val DEFAULT_NOTIFY_TITLE = "%s"' % nom, "titre de la notification")
+    s = remplacer_exactement(s, 'val channelName = "RustDesk Service"', 'val channelName = "%s"' % nom, "nom du canal")
+    s = remplacer_exactement(s, 'description = "RustDesk Service Channel"',
+                             'description = "%s"' % nom, "description du canal")
+    ecrire(service, s)
+
+    demarrage = kt / "BootReceiver.kt"
+    s = lire(demarrage)
+    s = remplacer_exactement(s, '"RustDesk is Open"', '"%s"' % nom, "message au démarrage")
+    ecrire(demarrage, s)
+
+    # textes français : seulement la partie « valeur » de chaque couple ("clé", "valeur"),
+    # la clé étant le texte anglais qui sert de repère
+    fr = racine / "src/lang/fr.rs"
+    lignes = lire(fr).split("\n")
+    n = 0
+    for i, ligne in enumerate(lignes):
+        m = re.match(r'^(\s*\(")((?:[^"\\]|\\.)*)(", ")((?:[^"\\]|\\.)*)("\),?\s*)$', ligne)
+        if m and "RustDesk" in m.group(4):
+            lignes[i] = m.group(1) + m.group(2) + m.group(3) + m.group(4).replace("RustDesk", nom) + m.group(5)
+            n += 1
+    assert n >= 10, "textes français introuvables dans fr.rs (%d)" % n
+    ecrire(fr, "\n".join(lignes))
+
+
+def remplacer_exactement(texte: str, ancien: str, nouveau: str, etiquette: str) -> str:
+    assert texte.count(ancien) == 1, "motif introuvable ou multiple : " + etiquette
+    return texte.replace(ancien, nouveau)
+
+
 def main() -> None:
     racine = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else ".")
     hote = os.environ["RD_HOST"].strip()
@@ -171,6 +209,9 @@ def main() -> None:
 
     # 5. démarrage du service sans demande de dossier, saisie à distance proposée d'emblée
     corriger_demarrage_service(racine)
+
+    # 6. nom visible de l'application (notification, message au démarrage, textes français)
+    corriger_noms_visibles(racine, nom)
 
     print("modifications appliquées : serveur, clé, nom « %s », paquet %s, Android %s minimum" % (nom, paquet, sdk_min))
 
