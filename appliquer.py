@@ -13,12 +13,14 @@ Variables d'environnement :
   RD_KEY      clé publique du serveur (ed25519, 44 caractères en base64)
   APP_LABEL   nom affiché de l'application (défaut : Assistance CDIP)
   APP_ID      identifiant de paquet Android (défaut : com.cdip.assistance)
+  MIN_SDK     version minimale d'Android (défaut : 24, soit Android 7.0)
 
 L'hôte et la clé ne sont pas publiés dans ce dépôt : ils sont fournis au moment de la compilation.
 
 Ce que le script modifie (rien d'autre) :
   1. libs/hbb_common/src/config.rs : serveur par défaut, clé publique, nom de l'application ;
-  2. flutter/android/app/build.gradle : applicationId (le namespace du code reste inchangé) ;
+  2. flutter/android/app/build.gradle : applicationId (le namespace du code reste inchangé) et minSdkVersion
+     (24 : exigé par la protection automatique de Google Play) ;
   3. flutter/android/app/src/main/AndroidManifest.xml : libellés de l'application et du service de saisie ;
   4. flutter/android/app/src/main/res/values/strings.xml : textes qui citent le nom de l'application.
 
@@ -45,11 +47,13 @@ def main() -> None:
     cle = os.environ["RD_KEY"].strip()
     nom = os.environ.get("APP_LABEL", "Assistance CDIP").strip()
     paquet = os.environ.get("APP_ID", "com.cdip.assistance").strip()
+    sdk_min = os.environ.get("MIN_SDK", "24").strip()
 
     assert re.fullmatch(r"[A-Za-z0-9.-]+(:[0-9]{1,5})?", hote), "RD_HOST invalide"
     assert re.fullmatch(r"[A-Za-z0-9+/]{43}=", cle), "RD_KEY invalide (clé ed25519 en base64, 44 caractères)"
     assert re.fullmatch(r"[A-Za-z0-9 ]{3,30}", nom), "APP_LABEL invalide (lettres, chiffres et espaces, 30 caractères au plus)"
     assert re.fullmatch(r"[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+", paquet), "APP_ID invalide"
+    assert re.fullmatch(r"2[2-9]|3[0-6]", sdk_min), "MIN_SDK invalide (22 à 36)"
 
     # 1. cœur Rust : serveur, clé publique, nom
     config = racine / "libs/hbb_common/src/config.rs"
@@ -68,7 +72,9 @@ def main() -> None:
     s = lire(gradle)
     ancien = 'applicationId "com.carriez.flutter_hbb"'
     assert s.count(ancien) == 1, "applicationId introuvable dans build.gradle"
-    ecrire(gradle, s.replace(ancien, 'applicationId "%s"' % paquet))
+    s = s.replace(ancien, 'applicationId "%s"' % paquet)
+    assert s.count("minSdkVersion 22") == 1, "minSdkVersion introuvable dans build.gradle"
+    ecrire(gradle, s.replace("minSdkVersion 22", "minSdkVersion %s" % sdk_min))
 
     # 3. libellés du manifeste
     manifeste = racine / "flutter/android/app/src/main/AndroidManifest.xml"
@@ -85,7 +91,7 @@ def main() -> None:
     assert "RustDesk" in s, "strings.xml inattendu"
     ecrire(textes, s.replace("RustDesk", nom))
 
-    print("modifications appliquées : serveur, clé, nom « %s », paquet %s" % (nom, paquet))
+    print("modifications appliquées : serveur, clé, nom « %s », paquet %s, Android %s minimum" % (nom, paquet, sdk_min))
 
 
 if __name__ == "__main__":
