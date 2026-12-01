@@ -37,6 +37,10 @@ Ce que le script modifie (rien d'autre) :
      démarré dès l'ouverture de l'application (« Capture de l'écran » activée après l'accord d'Android).
  12. flutter/lib/mobile/pages/home_page.dart : barre du bas réduite à « Partage d'écran » et « Paramètres » (ni
      « Connexion » ni « Discussion »).
+ 13. flutter/android/.../MainActivity.kt, flutter/lib/models/server_model.dart et home_page.dart : l'application annonce
+     son identifiant au serveur d'assistance avec l'identifiant machine que l'application de gestion de la tablette
+     (propriétaire de l'appareil) lui confie dans sa configuration gérée (clés id_materiel et mac_materiel) : la
+     plateforme des aidants n'a plus à le saisir. Sans cette configuration, rien n'est envoyé.
 
 Le script s'arrête avec une erreur si un motif attendu est absent : une autre version de RustDesk
 demande de vérifier les modifications avant de les appliquer.
@@ -362,6 +366,107 @@ def corriger_onglets(racine: pathlib.Path) -> None:
     ecrire(accueil, s)
 
 
+def corriger_annonce_identifiant(racine: pathlib.Path, hote: str, version: str) -> None:
+    """L'application annonce son identifiant au serveur d'assistance.
+
+    Android : une méthode « cdip_materiel » lit la configuration gérée (RestrictionsManager) que l'application de gestion
+    de la tablette dépose pour ce paquet : clés id_materiel et mac_materiel. Dart : au démarrage, l'identifiant de
+    l'appareil est envoyé avec ces deux valeurs par un POST HTTPS vers l'adresse du serveur d'assistance (celle de
+    RD_HOST, injectée ici : elle n'est écrite dans aucun fichier du dépôt). Nouvel essai en cas d'échec réseau."""
+    nom_hote = hote.split(":")[0]
+    assert re.fullmatch(r"[A-Za-z0-9.-]+", nom_hote), "hôte invalide pour l'annonce de l'identifiant"
+    assert re.fullmatch(r"[0-9A-Za-z.+-]{0,20}", version), "version invalide"
+
+    # Kotlin : lecture de la configuration gérée
+    activite = racine / "flutter/android/app/src/main/kotlin/com/carriez/flutter_hbb/MainActivity.kt"
+    s = lire(activite)
+    assert "cdip_materiel" not in s, "annonce de l'identifiant déjà appliquée (MainActivity.kt)"
+    s = remplacer_exactement(
+        s,
+        '                "check_service" -> {\n',
+        '                "cdip_materiel" -> {\n'
+        "                    // Assistance CDIP : identifiant machine confie par l'application de gestion (configuration geree)\n"
+        "                    val restrictions = (getSystemService(Context.RESTRICTIONS_SERVICE)\n"
+        "                        as android.content.RestrictionsManager).applicationRestrictions\n"
+        "                    result.success(mapOf(\n"
+        '                        "serie" to (restrictions.getString("id_materiel") ?: ""),\n'
+        '                        "mac" to (restrictions.getString("mac_materiel") ?: "")\n'
+        "                    ))\n"
+        "                }\n"
+        '                "check_service" -> {\n',
+        "lecture de la configuration gérée (MainActivity.kt)")
+    ecrire(activite, s)
+
+    # Dart : annonce de l'identifiant
+    modele = racine / "flutter/lib/models/server_model.dart"
+    s = lire(modele)
+    assert "annoncerIdentifiant" not in s, "annonce de l'identifiant déjà appliquée (server_model.dart)"
+    s = remplacer_exactement(
+        s,
+        "import 'dart:convert';\n",
+        "import 'dart:convert';\n"
+        "import 'dart:io' show HttpClient, ContentType;\n"
+        "import 'package:flutter/services.dart' show MethodChannel;\n",
+        "imports de l'annonce de l'identifiant (server_model.dart)")
+    s = remplacer_exactement(
+        s,
+        "  /// Stop the screen sharing service.\n",
+        "  static bool _annonceIdentifiantFaite = false;\n"
+        "\n"
+        "  /// Assistance CDIP : annonce l'identifiant de la tablette au serveur, avec l'identifiant machine que l'application\n"
+        "  /// de gestion lui a confie. Sans cet identifiant machine, rien n'est envoye.\n"
+        "  Future<void> annoncerIdentifiant() async {\n"
+        "    if (!isAndroid || _annonceIdentifiantFaite) return;\n"
+        "    _annonceIdentifiantFaite = true;\n"
+        "    try {\n"
+        "      final materiel = await const MethodChannel('mChannel').invokeMethod('cdip_materiel');\n"
+        "      if (materiel is! Map) return;\n"
+        "      final serie = (materiel['serie'] ?? '').toString().trim();\n"
+        "      if (serie.isEmpty) return;\n"
+        "      final mac = (materiel['mac'] ?? '').toString().trim();\n"
+        "      for (var essai = 0; essai < 10; essai++) {\n"
+        "        final id = (await bind.mainGetMyId()).replaceAll(' ', '');\n"
+        "        if (RegExp(r'^[0-9]{9,10}$').hasMatch(id) && await _posterIdentifiant(serie, mac, id)) return;\n"
+        "        await Future.delayed(Duration(seconds: 15 * (essai + 1)));\n"
+        "      }\n"
+        "    } catch (e) {\n"
+        "      debugPrint('Assistance CDIP : identifiant non annonce : $e');\n"
+        "    }\n"
+        "  }\n"
+        "\n"
+        "  Future<bool> _posterIdentifiant(String serie, String mac, String id) async {\n"
+        "    final client = HttpClient()..connectionTimeout = const Duration(seconds: 10);\n"
+        "    try {\n"
+        "      final requete = await client.postUrl(Uri.parse('https://" + nom_hote + "/identifiant-assistance'));\n"
+        "      requete.headers.contentType = ContentType('application', 'x-www-form-urlencoded', charset: 'utf-8');\n"
+        "      requete.write(Uri(queryParameters: {'serie': serie, 'mac': mac, 'id': id, 'version': '" + version + "'}).query);\n"
+        "      final reponse = await requete.close().timeout(const Duration(seconds: 15));\n"
+        "      await reponse.drain();\n"
+        "      return reponse.statusCode == 200;\n"
+        "    } catch (_) {\n"
+        "      return false;\n"
+        "    } finally {\n"
+        "      client.close(force: true);\n"
+        "    }\n"
+        "  }\n"
+        "\n"
+        "  /// Stop the screen sharing service.\n",
+        "annonce de l'identifiant (server_model.dart)")
+    ecrire(modele, s)
+
+    # Dart : appel au démarrage, juste après le démarrage automatique du service
+    accueil = racine / "flutter/lib/mobile/pages/home_page.dart"
+    s = lire(accueil)
+    assert "annoncerIdentifiant" not in s, "annonce de l'identifiant déjà appliquée (home_page.dart)"
+    s = remplacer_exactement(
+        s,
+        "        gFFI.serverModel.demarrerAutomatiquement();\n",
+        "        gFFI.serverModel.demarrerAutomatiquement();\n"
+        "        gFFI.serverModel.annoncerIdentifiant();\n",
+        "annonce de l'identifiant (home_page.dart)")
+    ecrire(accueil, s)
+
+
 def remplacer_exactement(texte: str, ancien: str, nouveau: str, etiquette: str) -> str:
     assert texte.count(ancien) == 1, "motif introuvable ou multiple : " + etiquette
     return texte.replace(ancien, nouveau)
@@ -442,6 +547,9 @@ def main() -> None:
 
     # 12. barre du bas : seulement « Partage d'écran » et « Paramètres »
     corriger_onglets(racine)
+
+    # 13. annonce de l'identifiant au serveur d'assistance (identifiant machine confié par l'application de gestion)
+    corriger_annonce_identifiant(racine, hote, etiquette)
 
     print("modifications appliquées : serveur, clé, nom « %s », paquet %s, Android %s minimum" % (nom, paquet, sdk_min))
 
