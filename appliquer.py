@@ -43,6 +43,10 @@ Ce que le script modifie (rien d'autre) :
      plateforme des aidants n'a plus à le saisir. Sans cette configuration, rien n'est envoyé.
  14. flutter/lib/mobile/pages/server_page.dart : plus de fenêtre d'avertissement anti-escroquerie au démarrage du service
      (bouton « Démarrer le service » et ligne « Capture de l'écran ») : le service démarre directement.
+ 15. libs/hbb_common/src/config.rs : plus de mot de passe ; la personne devant la tablette accepte la demande de
+     connexion (mode d'acceptation par clic imposé, aucun mot de passe affiché ni demandé).
+ 16. flutter/lib/mobile/pages/home_page.dart et server_page.dart : interface à gros boutons, bouton « Accueil » en haut
+     à gauche, textes agrandis, état et identifiant en grand, deux autorisations en évidence.
 
 Le script s'arrête avec une erreur si un motif attendu est absent : une autre version de RustDesk
 demande de vérifier les modifications avant de les appliquer.
@@ -494,6 +498,375 @@ def corriger_avertissement(racine: pathlib.Path) -> None:
     ecrire(page, s)
 
 
+def corriger_sans_mot_de_passe(racine: pathlib.Path) -> None:
+    """Plus de mot de passe : la personne devant la tablette accepte la demande de connexion en appuyant sur « Accepter ».
+
+    Le mode d'acceptation « approve-mode » vaut « click » et ne peut plus être changé : aucun mot de passe n'est
+    demandé ni affiché, et un mot de passe saisi par un tiers n'ouvre rien. Dans la table des réglages imposés
+    (OVERWRITE_SETTINGS), qui l'emporte sur les valeurs par défaut et sur le fichier de configuration de l'utilisateur."""
+    config = racine / "libs/hbb_common/src/config.rs"
+    s = lire(config)
+    assert '"approve-mode"' not in s, "mode d'acceptation déjà modifié dans config.rs"
+    s = remplacer_exactement(
+        s,
+        "    pub static ref OVERWRITE_SETTINGS: RwLock<HashMap<String, String>> = Default::default();\n",
+        "    pub static ref OVERWRITE_SETTINGS: RwLock<HashMap<String, String>> = RwLock::new(HashMap::from([\n"
+        "        (\"approve-mode\".to_string(), \"click\".to_string()),\n"
+        "    ]));\n",
+        "mode d'acceptation par clic (config.rs)")
+    ecrire(config, s)
+
+
+def _remplacer_entre(texte: str, debut: str, fin: str, nouveau: str, etiquette: str) -> str:
+    """Remplace tout ce qui est entre deux repères (début compris, fin exclue)."""
+    assert texte.count(debut) == 1 and texte.count(fin) == 1, "repères introuvables ou multiples : " + etiquette
+    i = texte.index(debut)
+    j = texte.index(fin)
+    assert i < j, "repères dans le mauvais ordre : " + etiquette
+    return texte[:i] + nouveau + texte[j:]
+
+
+DART_SERVICE_ARRETE = r'''class ServiceNotRunningNotification extends StatelessWidget {
+  ServiceNotRunningNotification({Key? key}) : super(key: key);
+
+  @override
+  Widget build(BuildContext context) {
+    final serverModel = Provider.of<ServerModel>(context);
+
+    return PaddingCard(
+        title: 'Le partage d’écran est arrêté',
+        titleIcon: const Icon(Icons.warning_amber_sharp,
+            color: Colors.redAccent, size: 32),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+                    'Appuyez sur le bouton pour permettre à votre aidant de voir votre écran.',
+                    style: TextStyle(fontSize: 20))
+                .marginOnly(bottom: 16),
+            SizedBox(
+                width: double.infinity,
+                height: 84,
+                child: ElevatedButton.icon(
+                    icon: const Icon(Icons.play_arrow, size: 40),
+                    onPressed: () {
+                      serverModel.toggleService();
+                    },
+                    label: const Text('Démarrer le partage',
+                        style: TextStyle(
+                            fontSize: 26, fontWeight: FontWeight.bold)))),
+          ],
+        ));
+  }
+}
+
+'''
+
+DART_SERVER_INFO = r'''class ServerInfo extends StatelessWidget {
+  final model = gFFI.serverModel;
+
+  ServerInfo({Key? key}) : super(key: key);
+
+  @override
+  Widget build(BuildContext context) {
+    final serverModel = Provider.of<ServerModel>(context);
+
+    const Color colorPositive = Colors.green;
+    const Color colorNegative = Colors.red;
+    const double iconSize = 36;
+    const TextStyle textStyleStatus =
+        TextStyle(fontSize: 22, fontWeight: FontWeight.bold);
+
+    void copyToClipboard(String value) {
+      Clipboard.setData(ClipboardData(text: value));
+      showToast(translate('Copied'));
+    }
+
+    Widget ConnectionStateNotification() {
+      if (serverModel.connectStatus == -1) {
+        return Row(children: [
+          const Icon(Icons.warning_amber_sharp,
+                  color: colorNegative, size: iconSize)
+              .marginOnly(right: 15),
+          const Expanded(
+              child: Text('Le service n’est pas prêt : vérifiez la connexion Internet',
+                  style: textStyleStatus))
+        ]);
+      } else if (serverModel.connectStatus == 0) {
+        return Row(children: [
+          SizedBox(width: 32, height: 32, child: CircularProgressIndicator())
+              .marginOnly(left: 2, right: 17),
+          const Expanded(child: Text('Connexion en cours…', style: textStyleStatus))
+        ]);
+      } else {
+        return Row(children: [
+          const Icon(Icons.check_circle, color: colorPositive, size: iconSize)
+              .marginOnly(right: 15),
+          const Expanded(
+              child: Text('Prêt : votre aidant peut se connecter',
+                  style: textStyleStatus))
+        ]);
+      }
+    }
+
+    return PaddingCard(
+        title: 'Votre appareil',
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            ConnectionStateNotification().marginOnly(bottom: 16),
+            const Text('Votre identifiant',
+                style: TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.bold,
+                    color: Colors.grey)),
+            Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+              Text(
+                model.serverId.value.text,
+                style: const TextStyle(fontSize: 40, fontWeight: FontWeight.bold),
+              ),
+              IconButton(
+                  iconSize: 40,
+                  icon: const Icon(Icons.copy_outlined),
+                  onPressed: () {
+                    copyToClipboard(model.serverId.value.text.trim());
+                  })
+            ]),
+          ],
+        ));
+  }
+}
+
+'''
+
+DART_AUTORISATIONS = r'''    return PaddingCard(
+        title: 'Autorisations',
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          if (serverModel.mediaOk && !hideStopService)
+            SizedBox(
+                    width: double.infinity,
+                    height: 84,
+                    child: ElevatedButton.icon(
+                        style: ButtonStyle(
+                            backgroundColor:
+                                MaterialStateProperty.all(Colors.red)),
+                        icon: const Icon(Icons.stop, size: 40),
+                        onPressed: serverModel.toggleService,
+                        label: const Text('Arrêter le partage',
+                            style: TextStyle(
+                                fontSize: 26, fontWeight: FontWeight.bold))))
+                .marginOnly(bottom: 12),
+          if (!hideStopService || !serverModel.mediaOk)
+            PermissionRow('Voir mon écran', serverModel.mediaOk,
+                serverModel.toggleService),
+          PermissionRow('Laisser mon aidant utiliser la tablette',
+              serverModel.inputOk, serverModel.toggleInput),
+          ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            title: const Text('Autres autorisations',
+                style: TextStyle(fontSize: 22)),
+            children: [
+              PermissionRow(
+                translate("Transfer file"),
+                serverModel.fileOk,
+                serverModel.toggleFile,
+                enabled: !permissionChangeLocked,
+              ),
+              if (isAndroid &&
+                  !bind.isDisableSettings() &&
+                  !bind.isOutgoingOnly() &&
+                  bind.mainGetBuildinOption(key: kOptionHideSecuritySetting) !=
+                      'Y')
+                ListTile(
+                  contentPadding: const EdgeInsetsDirectional.only(
+                      start: _folderOptionIndent),
+                  title: Text(translate('Change Path'),
+                      style: const TextStyle(fontSize: 20)),
+                  trailing: const Icon(Icons.chevron_right),
+                  enabled: !permissionChangeLocked,
+                  onTap: _selectFolder,
+                ),
+              hasAudioPermission
+                  ? PermissionRow(
+                      translate("Audio Capture"),
+                      serverModel.audioOk,
+                      serverModel.toggleAudio,
+                      enabled: !permissionChangeLocked)
+                  : Row(children: [
+                      Icon(Icons.info_outline).marginOnly(right: 15),
+                      Expanded(
+                          child: Text(
+                        translate("android_version_audio_tip"),
+                        style: const TextStyle(
+                            fontSize: 18, color: MyTheme.darkGray),
+                      ))
+                    ]),
+              PermissionRow(
+                translate("Enable clipboard"),
+                serverModel.clipboardOk,
+                serverModel.toggleClipboard,
+                enabled: !permissionChangeLocked,
+              ),
+            ],
+          ),
+        ]));'''
+
+DART_REFUSER_ACCEPTER = r'''    return Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+      SizedBox(
+              height: 64,
+              child: OutlinedButton(
+                  child: const Text('Refuser', style: TextStyle(fontSize: 22)),
+                  onPressed: () {
+                    serverModel.sendLoginResponse(client, false);
+                  }))
+          .marginOnly(right: 15),
+      if (serverModel.approveMode != 'password')
+        SizedBox(
+            height: 64,
+            child: ElevatedButton.icon(
+                style: ButtonStyle(
+                    backgroundColor: MaterialStateProperty.all(Colors.green)),
+                icon: const Icon(Icons.check, size: 32),
+                label: const Text('Accepter',
+                    style:
+                        TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
+                onPressed: () {
+                  serverModel.sendLoginResponse(client, true);
+                })),
+    ]);
+  }
+
+'''
+
+
+def corriger_interface(racine: pathlib.Path) -> None:
+    """Interface simple pour personnes âgées : gros boutons, bouton « Accueil » en haut à gauche, aucun texte trop petit.
+
+    - home_page.dart : barre du haut plus haute, avec un gros bouton « Accueil » à gauche (il ferme l'application et
+      ramène à l'écran précédent) ; libellés de la barre du bas agrandis ;
+    - server_page.dart : état du partage en grand, identifiant en grand, un très gros bouton « Démarrer le partage » /
+      « Arrêter le partage », deux autorisations seulement en évidence (les autres sont dans « Autres autorisations »),
+      boutons « Accepter » / « Refuser » d'une demande de connexion en grand, plus de menu de réglages de sécurité,
+      plus de mot de passe affiché."""
+    accueil = racine / "flutter/lib/mobile/pages/home_page.dart"
+    s = lire(accueil)
+    assert "SystemNavigator" not in s, "interface déjà modifiée (home_page.dart)"
+    s = remplacer_exactement(s, "import 'package:flutter/material.dart';\n",
+                             "import 'package:flutter/material.dart';\n"
+                             "import 'package:flutter/services.dart' show SystemNavigator;\n",
+                             "import de SystemNavigator (home_page.dart)")
+    s = remplacer_exactement(
+        s,
+        "          appBar: AppBar(\n"
+        "            centerTitle: true,\n"
+        "            title: appTitle(),\n",
+        "          appBar: AppBar(\n"
+        "            toolbarHeight: 76,\n"
+        "            leadingWidth: 170,\n"
+        "            leading: Padding(\n"
+        "              padding: const EdgeInsets.fromLTRB(10, 8, 0, 8),\n"
+        "              child: ElevatedButton.icon(\n"
+        "                style: ElevatedButton.styleFrom(\n"
+        "                    backgroundColor: Colors.white,\n"
+        "                    foregroundColor: MyTheme.accent),\n"
+        "                icon: const Icon(Icons.home, size: 32),\n"
+        "                label: const Text('Accueil',\n"
+        "                    style:\n"
+        "                        TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),\n"
+        "                onPressed: () {\n"
+        "                  SystemNavigator.pop();\n"
+        "                },\n"
+        "              ),\n"
+        "            ),\n"
+        "            centerTitle: true,\n"
+        "            title: appTitle(),\n",
+        "barre du haut avec le bouton Accueil (home_page.dart)")
+    s = remplacer_exactement(
+        s,
+        "            type: BottomNavigationBarType.fixed,\n",
+        "            type: BottomNavigationBarType.fixed,\n"
+        "            selectedFontSize: 20,\n"
+        "            unselectedFontSize: 18,\n"
+        "            iconSize: 36,\n",
+        "barre du bas agrandie (home_page.dart)")
+    s = remplacer_exactement(
+        s,
+        "    return Text(bind.mainGetAppNameSync());\n",
+        "    return Text(bind.mainGetAppNameSync(),\n"
+        "        style: const TextStyle(fontSize: 26, fontWeight: FontWeight.bold));\n",
+        "titre agrandi (home_page.dart)")
+    ecrire(accueil, s)
+
+    page = racine / "flutter/lib/mobile/pages/server_page.dart"
+    s = lire(page)
+    assert "Démarrer le partage" not in s, "interface déjà modifiée (server_page.dart)"
+    # plus de menu de réglages de sécurité (mode d'acceptation, mots de passe) dans la barre du haut
+    s = remplacer_exactement(
+        s,
+        "  final appBarActions = (!bind.isDisableSettings() &&\n"
+        "          bind.mainGetBuildinOption(key: kOptionHideSecuritySetting) != 'Y')\n"
+        "      ? [_DropDownAction()]\n"
+        "      : [];\n",
+        "  final appBarActions = <Widget>[];\n",
+        "menu de sécurité retiré (server_page.dart)")
+    s = _remplacer_entre(s, "class ServiceNotRunningNotification extends StatelessWidget {",
+                         "class ScamWarningDialog extends StatefulWidget {", DART_SERVICE_ARRETE,
+                         "service arrêté (server_page.dart)")
+    s = _remplacer_entre(s, "class ServerInfo extends StatelessWidget {",
+                         "class PermissionChecker extends StatefulWidget {", DART_SERVER_INFO,
+                         "informations du service (server_page.dart)")
+    s = _remplacer_entre(s, "    return PaddingCard(\n        title: translate(\"Permissions\"),",
+                         "\n  }\n}\n\nclass PermissionRow extends StatelessWidget {", DART_AUTORISATIONS,
+                         "autorisations (server_page.dart)")
+    s = remplacer_exactement(
+        s,
+        "    return SwitchListTile(\n"
+        "        visualDensity: VisualDensity.compact,\n"
+        "        contentPadding: EdgeInsets.all(0),\n"
+        "        title: Text(name),\n",
+        "    return SwitchListTile(\n"
+        "        contentPadding: const EdgeInsets.symmetric(vertical: 6),\n"
+        "        title: Text(name, style: const TextStyle(fontSize: 22)),\n",
+        "interrupteurs agrandis (server_page.dart)")
+    # demande de connexion : gros boutons « Refuser » et « Accepter »
+    s = _remplacer_entre(s, "    return Row(mainAxisAlignment: MainAxisAlignment.end, children: [\n"
+                            "      TextButton(\n          child: Text(translate(\"Dismiss\")),\n"
+                            "          onPressed: () {\n            serverModel.sendLoginResponse(client, false);",
+                         "  List<Widget> _buildNewVoiceCallHint(", DART_REFUSER_ACCEPTER,
+                         "boutons de la demande de connexion (server_page.dart)")
+    s = remplacer_exactement(
+        s,
+        "      icon: const Icon(Icons.close),\n"
+        "      onPressed: () {\n"
+        "        bind.cmCloseConnection(connId: client.id);\n",
+        "      icon: const Icon(Icons.close, size: 32),\n"
+        "      onPressed: () {\n"
+        "        bind.cmCloseConnection(connId: client.id);\n",
+        "bouton Déconnecter (server_page.dart)")
+    s = remplacer_exactement(
+        s,
+        "      label: Text(translate(\"Disconnect\")),\n",
+        "      label: Text(translate(\"Disconnect\"), style: const TextStyle(fontSize: 22)),\n",
+        "libellé Déconnecter (server_page.dart)")
+    s = remplacer_exactement(
+        s,
+        "                          translate(\"android_new_connection_tip\"),\n"
+        "                          style: Theme.of(context).textTheme.bodyMedium,\n",
+        "                          translate(\"android_new_connection_tip\"),\n"
+        "                          style: const TextStyle(fontSize: 20),\n",
+        "texte de la demande (server_page.dart)")
+    s = remplacer_exactement(
+        s,
+        "                    Text(client.name, style: const TextStyle(fontSize: 18)),\n"
+        "                    const SizedBox(width: 8),\n"
+        "                    Text(client.peerId, style: const TextStyle(fontSize: 10))\n",
+        "                    Text(client.name, style: const TextStyle(fontSize: 24)),\n"
+        "                    const SizedBox(width: 8),\n"
+        "                    Text(client.peerId, style: const TextStyle(fontSize: 18))\n",
+        "nom et identifiant du demandeur (server_page.dart)")
+    ecrire(page, s)
+
+
 def remplacer_exactement(texte: str, ancien: str, nouveau: str, etiquette: str) -> str:
     assert texte.count(ancien) == 1, "motif introuvable ou multiple : " + etiquette
     return texte.replace(ancien, nouveau)
@@ -580,6 +953,12 @@ def main() -> None:
 
     # 14. plus d'avertissement anti-escroquerie au démarrage du service
     corriger_avertissement(racine)
+
+    # 15. plus de mot de passe : la personne devant la tablette accepte la demande
+    corriger_sans_mot_de_passe(racine)
+
+    # 16. interface à gros boutons, bouton Accueil en haut à gauche
+    corriger_interface(racine)
 
     print("modifications appliquées : serveur, clé, nom « %s », paquet %s, Android %s minimum" % (nom, paquet, sdk_min))
 
