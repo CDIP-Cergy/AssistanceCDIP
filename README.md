@@ -28,6 +28,7 @@ Le script [`appliquer.py`](appliquer.py) modifie les endroits suivants, et rien 
 | `flutter/lib/mobile/pages/settings_page.dart` (suite) | page Paramètres épurée (réglages réseau et avancés retirés) et version affichée propre à l'application (variable `VERSION_LABEL`) |
 | `flutter/lib/mobile/pages/home_page.dart`, `flutter/lib/models/server_model.dart` | service de partage d'écran démarré dès l'ouverture de l'application ; barre du bas réduite à « Partage d'écran » et « Paramètres » |
 | `flutter/android/.../MainActivity.kt`, `flutter/lib/models/server_model.dart`, `flutter/lib/mobile/pages/home_page.dart` | l'application annonce son identifiant au serveur d'assistance du CDIP, avec l'identifiant machine que l'application de gestion de la tablette lui confie dans sa configuration gérée (clés `id_materiel` et `mac_materiel`) ; sans cette configuration, rien n'est envoyé |
+| `flutter/lib/mobile/pages/server_page.dart` | plus de fenêtre d'avertissement anti-escroquerie au démarrage du service : il démarre directement |
 
 Le script [`icones.py`](icones.py) remplace les icônes de l'application (icône classique, ronde, adaptative et
 icône de notification, cinq densités) par le logo `icone/logo-cdip.png` ; avec `--play <dossier>`, il produit aussi

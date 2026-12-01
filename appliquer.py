@@ -41,6 +41,8 @@ Ce que le script modifie (rien d'autre) :
      son identifiant au serveur d'assistance avec l'identifiant machine que l'application de gestion de la tablette
      (propriétaire de l'appareil) lui confie dans sa configuration gérée (clés id_materiel et mac_materiel) : la
      plateforme des aidants n'a plus à le saisir. Sans cette configuration, rien n'est envoyé.
+ 14. flutter/lib/mobile/pages/server_page.dart : plus de fenêtre d'avertissement anti-escroquerie au démarrage du service
+     (bouton « Démarrer le service » et ligne « Capture de l'écran ») : le service démarre directement.
 
 Le script s'arrête avec une erreur si un motif attendu est absent : une autre version de RustDesk
 demande de vérifier les modifications avant de les appliquer.
@@ -467,6 +469,31 @@ def corriger_annonce_identifiant(racine: pathlib.Path, hote: str, version: str) 
     ecrire(accueil, s)
 
 
+def corriger_avertissement(racine: pathlib.Path) -> None:
+    """Plus de fenêtre d'avertissement anti-escroquerie. RustDesk l'affiche à chaque démarrage manuel du service quand
+    aucun compte n'est connecté, ce qui est toujours le cas ici : la personne aidée, qui connaît son aidant, y voyait
+    un message alarmant. Les deux endroits (bouton « Démarrer le service », ligne « Capture de l'écran ») passent par
+    showScamWarning() : elle démarre maintenant le service directement, sans fenêtre."""
+    page = racine / "flutter/lib/mobile/pages/server_page.dart"
+    s = lire(page)
+    s = remplacer_exactement(
+        s,
+        "void showScamWarning(BuildContext context, ServerModel serverModel) {\n"
+        "  showDialog(\n"
+        "    context: context,\n"
+        "    builder: (BuildContext context) {\n"
+        "      return ScamWarningDialog(serverModel: serverModel);\n"
+        "    },\n"
+        "  );\n"
+        "}\n",
+        "void showScamWarning(BuildContext context, ServerModel serverModel) {\n"
+        "  // Assistance CDIP : pas d'avertissement anti-escroquerie, le service demarre directement\n"
+        "  serverModel.toggleService();\n"
+        "}\n",
+        "avertissement anti-escroquerie (server_page.dart)")
+    ecrire(page, s)
+
+
 def remplacer_exactement(texte: str, ancien: str, nouveau: str, etiquette: str) -> str:
     assert texte.count(ancien) == 1, "motif introuvable ou multiple : " + etiquette
     return texte.replace(ancien, nouveau)
@@ -550,6 +577,9 @@ def main() -> None:
 
     # 13. annonce de l'identifiant au serveur d'assistance (identifiant machine confié par l'application de gestion)
     corriger_annonce_identifiant(racine, hote, etiquette)
+
+    # 14. plus d'avertissement anti-escroquerie au démarrage du service
+    corriger_avertissement(racine)
 
     print("modifications appliquées : serveur, clé, nom « %s », paquet %s, Android %s minimum" % (nom, paquet, sdk_min))
 
