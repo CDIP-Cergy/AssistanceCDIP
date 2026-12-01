@@ -46,10 +46,12 @@ Ce que le script modifie (rien d'autre) :
  15. libs/hbb_common/src/config.rs : plus de mot de passe ; la personne devant la tablette accepte la demande de
      connexion (mode d'acceptation par clic imposé, aucun mot de passe affiché ni demandé).
  16. flutter/lib/mobile/pages/home_page.dart et server_page.dart : interface à gros boutons, bouton « Accueil » en haut
-     à gauche, textes agrandis, état et identifiant en grand, deux autorisations en évidence.
+     à droite (le coin gauche est pris par le bouton d'accueil flottant de Facilotab), textes agrandis, état et identifiant en grand, deux autorisations en évidence.
  17. flutter/lib/models/server_model.dart : arrêt automatique du partage d'écran 3 minutes après la fin d'une prise de
      contrôle (plus aucun aidant connecté) ; l'icône flottante de bordure disparaît avec le service et l'application
      se ferme.
+ 18. flutter/lib/mobile/pages/settings_page.dart et flutter/lib/models/server_model.dart : page « Paramètres » réduite à
+     la langue, au thème et à « À propos » ; fenêtre « Acceptez-vous ? » avec de gros boutons « Refuser » et « Accepter ».
 
 Le script s'arrête avec une erreur si un motif attendu est absent : une autre version de RustDesk
 demande de vérifier les modifications avant de les appliquer.
@@ -743,9 +745,9 @@ DART_REFUSER_ACCEPTER = r'''    return Row(mainAxisAlignment: MainAxisAlignment.
 
 
 def corriger_interface(racine: pathlib.Path) -> None:
-    """Interface simple pour personnes âgées : gros boutons, bouton « Accueil » en haut à gauche, aucun texte trop petit.
+    """Interface simple pour personnes âgées : gros boutons, bouton « Accueil » en haut à droite, aucun texte trop petit.
 
-    - home_page.dart : barre du haut plus haute, avec un gros bouton « Accueil » à gauche (il ferme l'application et
+    - home_page.dart : barre du haut plus haute, avec un gros bouton « Accueil » à droite (il ferme l'application et
       ramène à l'écran précédent) ; libellés de la barre du bas agrandis ;
     - server_page.dart : état du partage en grand, identifiant en grand, un très gros bouton « Démarrer le partage » /
       « Arrêter le partage », deux autorisations seulement en évidence (les autres sont dans « Autres autorisations »),
@@ -762,28 +764,32 @@ def corriger_interface(racine: pathlib.Path) -> None:
         s,
         "          appBar: AppBar(\n"
         "            centerTitle: true,\n"
-        "            title: appTitle(),\n",
+        "            title: appTitle(),\n"
+        "            actions: _pages.elementAt(_selectedIndex).appBarActions,\n",
         "          appBar: AppBar(\n"
         "            toolbarHeight: 76,\n"
-        "            leadingWidth: 170,\n"
-        "            leading: Padding(\n"
-        "              padding: const EdgeInsets.fromLTRB(10, 8, 0, 8),\n"
-        "              child: ElevatedButton.icon(\n"
-        "                style: ElevatedButton.styleFrom(\n"
-        "                    backgroundColor: Colors.white,\n"
-        "                    foregroundColor: MyTheme.accent),\n"
-        "                icon: const Icon(Icons.home, size: 32),\n"
-        "                label: const Text('Accueil',\n"
-        "                    style:\n"
-        "                        TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),\n"
-        "                onPressed: () {\n"
-        "                  SystemNavigator.pop();\n"
-        "                },\n"
-        "              ),\n"
-        "            ),\n"
+        "            automaticallyImplyLeading: false,\n"
         "            centerTitle: true,\n"
-        "            title: appTitle(),\n",
-        "barre du haut avec le bouton Accueil (home_page.dart)")
+        "            title: appTitle(),\n"
+        "            actions: [\n"
+        "              Padding(\n"
+        "                padding: const EdgeInsets.fromLTRB(0, 8, 10, 8),\n"
+        "                child: ElevatedButton.icon(\n"
+        "                  style: ElevatedButton.styleFrom(\n"
+        "                      backgroundColor: Colors.white,\n"
+        "                      foregroundColor: MyTheme.accent),\n"
+        "                  icon: const Icon(Icons.home, size: 32),\n"
+        "                  label: const Text('Accueil',\n"
+        "                      style: TextStyle(\n"
+        "                          fontSize: 22, fontWeight: FontWeight.bold)),\n"
+        "                  onPressed: () {\n"
+        "                    SystemNavigator.pop();\n"
+        "                  },\n"
+        "                ),\n"
+        "              ),\n"
+        "              ..._pages.elementAt(_selectedIndex).appBarActions,\n"
+        "            ],\n",
+        "barre du haut avec le bouton Accueil à droite (home_page.dart)")
     s = remplacer_exactement(
         s,
         "            type: BottomNavigationBarType.fixed,\n",
@@ -948,6 +954,137 @@ def corriger_arret_automatique(racine: pathlib.Path) -> None:
     ecrire(modele, s)
 
 
+def corriger_finitions(racine: pathlib.Path) -> None:
+    """Finitions de l'interface pour personnes âgées.
+
+    - settings_page.dart : la page « Paramètres » ne garde que la langue, le thème et « À propos ». Proxy, « Déployer »,
+      WebSocket, repli TLS, UDP, « hole punching » (TCP, UDP, IPv6), WebRTC, codec matériel, enregistrement et réglages
+      d'affichage par défaut n'ont pas à être modifiables par la personne aidée (un mauvais réglage couperait
+      l'assistance) ;
+    - server_model.dart : la fenêtre « Acceptez-vous ? » d'une demande de connexion reprend les gros boutons « Refuser »
+      et « Accepter » et des textes agrandis ; la croix de fermeture, qui laissait la demande sans réponse, disparaît."""
+    reglages = racine / "flutter/lib/mobile/pages/settings_page.dart"
+    s = lire(reglages)
+    assert "Assistance CDIP : page epuree" not in s, "finitions déjà appliquées (settings_page.dart)"
+    s = remplacer_exactement(
+        s,
+        "    final incomingOnly = bind.isIncomingOnly();\n",
+        "    // Assistance CDIP : page epuree (langue, theme, a propos)\n"
+        "    final incomingOnly = true;\n",
+        "réglages de connexion sortante masqués (settings_page.dart)")
+    s = remplacer_exactement(
+        s, "          if (!_hideNetwork && !_hideProxy)\n", "          if (false)\n",
+        "proxy masqué (settings_page.dart)")
+    s = remplacer_exactement(
+        s,
+        "          if (isAndroid && !bind.isOutgoingOnly())\n"
+        "            SettingsTile(\n"
+        "                title: Text(translate('Deploy')),\n",
+        "          if (false)\n"
+        "            SettingsTile(\n"
+        "                title: Text(translate('Deploy')),\n",
+        "« Déployer » masqué (settings_page.dart)")
+    s = remplacer_exactement(
+        s,
+        "          if (!_isUsingPublicServer)\n"
+        "            SettingsTile.switchTile(\n"
+        "              title: Text(translate('Allow insecure TLS fallback')),\n",
+        "          if (false)\n"
+        "            SettingsTile.switchTile(\n"
+        "              title: Text(translate('Allow insecure TLS fallback')),\n",
+        "repli TLS masqué (settings_page.dart)")
+    s = remplacer_exactement(
+        s, "          if (isAndroid && !outgoingOnly && !_isUsingPublicServer)\n", "          if (false)\n",
+        "UDP masqué (settings_page.dart)")
+    s = remplacer_exactement(
+        s,
+        "        if (isAndroid)\n"
+        "          SettingsSection(title: Text(translate('Hardware Codec')), tiles: [\n",
+        "        if (false)\n"
+        "          SettingsSection(title: Text(translate('Hardware Codec')), tiles: [\n",
+        "codec matériel masqué (settings_page.dart)")
+    s = remplacer_exactement(
+        s,
+        "        if (isAndroid)\n"
+        "          SettingsSection(\n"
+        "            title: Text(translate(\"Recording\")),\n",
+        "        if (false)\n"
+        "          SettingsSection(\n"
+        "            title: Text(translate(\"Recording\")),\n",
+        "enregistrement masqué (settings_page.dart)")
+    s = remplacer_exactement(
+        s, "        if (!bind.isIncomingOnly()) defaultDisplaySection(),\n", "        if (false) defaultDisplaySection(),\n",
+        "affichage par défaut masqué (settings_page.dart)")
+    ecrire(reglages, s)
+
+    modele = racine / "flutter/lib/models/server_model.dart"
+    s = lire(modele)
+    s = remplacer_exactement(
+        s,
+        "        title:\n"
+        "            Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [\n"
+        "          Text(translate(title)),\n"
+        "          IconButton(onPressed: close, icon: const Icon(Icons.close))\n"
+        "        ]),\n"
+        "        content: Column(\n"
+        "          mainAxisSize: MainAxisSize.min,\n"
+        "          mainAxisAlignment: MainAxisAlignment.center,\n"
+        "          crossAxisAlignment: CrossAxisAlignment.start,\n"
+        "          children: [\n"
+        "            Text(translate(contentTitle)),\n"
+        "            ClientInfo(client),\n"
+        "            Text(\n"
+        "              translate(content),\n"
+        "              style: Theme.of(globalKey.currentContext!).textTheme.bodyMedium,\n"
+        "            ),\n"
+        "          ],\n"
+        "        ),\n"
+        "        actions: [\n"
+        "          dialogButton(\"Dismiss\", onPressed: cancel, isOutline: true),\n"
+        "          if (approveMode != 'password')\n"
+        "            dialogButton(\"Accept\", onPressed: submit),\n"
+        "        ],\n",
+        "        title: Text(translate(title),\n"
+        "            style: const TextStyle(fontSize: 26, fontWeight: FontWeight.bold)),\n"
+        "        content: Column(\n"
+        "          mainAxisSize: MainAxisSize.min,\n"
+        "          mainAxisAlignment: MainAxisAlignment.center,\n"
+        "          crossAxisAlignment: CrossAxisAlignment.start,\n"
+        "          children: [\n"
+        "            Text(translate(contentTitle),\n"
+        "                style: const TextStyle(\n"
+        "                    fontSize: 24, fontWeight: FontWeight.bold)),\n"
+        "            ClientInfo(client),\n"
+        "            Text(\n"
+        "              translate(content),\n"
+        "              style: const TextStyle(fontSize: 20),\n"
+        "            ),\n"
+        "          ],\n"
+        "        ),\n"
+        "        actions: [\n"
+        "          SizedBox(\n"
+        "              height: 72,\n"
+        "              child: OutlinedButton(\n"
+        "                  onPressed: cancel,\n"
+        "                  child: const Text('Refuser',\n"
+        "                      style: TextStyle(fontSize: 24)))),\n"
+        "          if (approveMode != 'password')\n"
+        "            SizedBox(\n"
+        "                height: 72,\n"
+        "                child: ElevatedButton.icon(\n"
+        "                    style: ButtonStyle(\n"
+        "                        backgroundColor:\n"
+        "                            MaterialStateProperty.all(Colors.green)),\n"
+        "                    icon: const Icon(Icons.check, size: 32),\n"
+        "                    label: const Text('Accepter',\n"
+        "                        style: TextStyle(\n"
+        "                            fontSize: 24, fontWeight: FontWeight.bold)),\n"
+        "                    onPressed: submit)),\n"
+        "        ],\n",
+        "fenêtre d'acceptation à gros boutons (server_model.dart)")
+    ecrire(modele, s)
+
+
 def remplacer_exactement(texte: str, ancien: str, nouveau: str, etiquette: str) -> str:
     assert texte.count(ancien) == 1, "motif introuvable ou multiple : " + etiquette
     return texte.replace(ancien, nouveau)
@@ -1043,6 +1180,9 @@ def main() -> None:
 
     # 17. arrêt automatique du partage 3 minutes après la fin d'une prise de contrôle
     corriger_arret_automatique(racine)
+
+    # 18. page Paramètres épurée, fenêtre d'acceptation à gros boutons
+    corriger_finitions(racine)
 
     print("modifications appliquées : serveur, clé, nom « %s », paquet %s, Android %s minimum" % (nom, paquet, sdk_min))
 
