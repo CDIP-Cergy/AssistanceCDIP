@@ -47,6 +47,9 @@ Ce que le script modifie (rien d'autre) :
      connexion (mode d'acceptation par clic imposé, aucun mot de passe affiché ni demandé).
  16. flutter/lib/mobile/pages/home_page.dart et server_page.dart : interface à gros boutons, bouton « Accueil » en haut
      à gauche, textes agrandis, état et identifiant en grand, deux autorisations en évidence.
+ 17. flutter/lib/models/server_model.dart : arrêt automatique du partage d'écran 3 minutes après la fin d'une prise de
+     contrôle (plus aucun aidant connecté) ; l'icône flottante de bordure disparaît avec le service et l'application
+     se ferme.
 
 Le script s'arrête avec une erreur si un motif attendu est absent : une autre version de RustDesk
 demande de vérifier les modifications avant de les appliquer.
@@ -867,6 +870,84 @@ def corriger_interface(racine: pathlib.Path) -> None:
     ecrire(page, s)
 
 
+def corriger_arret_automatique(racine: pathlib.Path) -> None:
+    """Arrêt automatique du partage 3 minutes après la fin d'une prise de contrôle.
+
+    Une fois l'aidant déconnecté, le service de partage reste actif sans rien diffuser, avec sa petite icône flottante
+    au bord de l'écran. Le minuteur existant de ServerModel (toutes les 500 ms) surveille maintenant les clients : dès
+    qu'une session a eu lieu puis qu'aucun client n'est plus connecté, un compte à rebours de 3 minutes démarre ; une
+    nouvelle connexion l'annule. À son terme, le service est arrêté (stopService détruit MainService, qui retire
+    l'icône flottante) puis l'application se ferme. Sans session préalable, aucun minuteur : la personne a le temps
+    d'appeler son aidant après avoir démarré le partage."""
+    modele = racine / "flutter/lib/models/server_model.dart"
+    s = lire(modele)
+    assert "surveillerInactivite" not in s, "arrêt automatique déjà appliqué (server_model.dart)"
+    s = remplacer_exactement(
+        s,
+        "import 'package:flutter/material.dart';\n",
+        "import 'package:flutter/material.dart';\n"
+        "import 'package:flutter/services.dart' show SystemNavigator;\n",
+        "import de SystemNavigator (server_model.dart)")
+    s = remplacer_exactement(
+        s,
+        "      updatePasswordModel();\n"
+        "    }\n"
+        "\n"
+        "    if (!isTest) {\n",
+        "      updatePasswordModel();\n"
+        "      surveillerInactivite();\n"
+        "    }\n"
+        "\n"
+        "    if (!isTest) {\n",
+        "appel de la surveillance dans le minuteur (server_model.dart)")
+    s = remplacer_exactement(
+        s,
+        "  /// Stop the screen sharing service.\n",
+        """  // Assistance CDIP : arret automatique 3 minutes apres la fin d'une prise de controle
+  static const int _delaiArretApresSessionSecondes = 180;
+  bool _sessionVue = false;
+  DateTime? _sansConnexionDepuis;
+  bool _arretApresSessionEnCours = false;
+
+  void surveillerInactivite() {
+    if (!isAndroid) return;
+    if (!_isStart) {
+      _sessionVue = false;
+      _sansConnexionDepuis = null;
+      return;
+    }
+    if (_arretApresSessionEnCours) return;
+    if (_clients.any((c) => !c.disconnected)) {
+      _sessionVue = true;
+      _sansConnexionDepuis = null;
+      return;
+    }
+    if (!_sessionVue) return;
+    _sansConnexionDepuis ??= DateTime.now();
+    if (DateTime.now().difference(_sansConnexionDepuis!).inSeconds >=
+        _delaiArretApresSessionSecondes) {
+      arreterApresSession();
+    }
+  }
+
+  Future<void> arreterApresSession() async {
+    _arretApresSessionEnCours = true;
+    try {
+      await stopService();
+    } finally {
+      _sessionVue = false;
+      _sansConnexionDepuis = null;
+      _arretApresSessionEnCours = false;
+    }
+    SystemNavigator.pop();
+  }
+
+  /// Stop the screen sharing service.
+""",
+        "arrêt automatique après la session (server_model.dart)")
+    ecrire(modele, s)
+
+
 def remplacer_exactement(texte: str, ancien: str, nouveau: str, etiquette: str) -> str:
     assert texte.count(ancien) == 1, "motif introuvable ou multiple : " + etiquette
     return texte.replace(ancien, nouveau)
@@ -959,6 +1040,9 @@ def main() -> None:
 
     # 16. interface à gros boutons, bouton Accueil en haut à gauche
     corriger_interface(racine)
+
+    # 17. arrêt automatique du partage 3 minutes après la fin d'une prise de contrôle
+    corriger_arret_automatique(racine)
 
     print("modifications appliquées : serveur, clé, nom « %s », paquet %s, Android %s minimum" % (nom, paquet, sdk_min))
 
