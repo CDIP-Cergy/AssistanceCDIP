@@ -35,6 +35,8 @@ Ce que le script modifie (rien d'autre) :
  10. libs/hbb_common/src/config.rs : « Afficher le curseur distant » et « Suivre le curseur distant » activés par défaut ;
  11. flutter/lib/models/server_model.dart et flutter/lib/mobile/pages/home_page.dart : service de partage d'écran
      démarré dès l'ouverture de l'application (« Capture de l'écran » activée après l'accord d'Android).
+ 12. flutter/lib/mobile/pages/home_page.dart : barre du bas réduite à « Partage d'écran » et « Paramètres » (ni
+     « Connexion » ni « Discussion »).
 
 Le script s'arrête avec une erreur si un motif attendu est absent : une autre version de RustDesk
 demande de vérifier les modifications avant de les appliquer.
@@ -331,6 +333,35 @@ def corriger_demarrage_auto(racine: pathlib.Path) -> None:
     ecrire(accueil, s)
 
 
+def corriger_onglets(racine: pathlib.Path) -> None:
+    """Barre du bas : seulement « Partage d'écran » et « Paramètres ». L'onglet « Connexion » (se connecter à un autre
+    appareil) et l'onglet « Discussion » n'ont pas d'usage dans une application qui ne fait que partager l'écran de la
+    tablette. Rien d'autre ne les appelle : seul settings_page.dart demande un rafraîchissement des onglets."""
+    accueil = racine / "flutter/lib/mobile/pages/home_page.dart"
+    s = lire(accueil)
+    s = remplacer_exactement(
+        s,
+        "    _pages.clear();\n"
+        "    if (!bind.isIncomingOnly()) {\n"
+        "      _pages.add(ConnectionPage(\n"
+        "        appBarActions: [],\n"
+        "      ));\n"
+        "    }\n"
+        "    if (isAndroid && !bind.isOutgoingOnly()) {\n"
+        "      _chatPageTabIndex = _pages.length;\n"
+        "      _pages.addAll([ChatPage(type: ChatPageType.mobileMain), ServerPage()]);\n"
+        "    }\n"
+        "    _pages.add(SettingsPage());\n",
+        "    _pages.clear();\n"
+        "    // Assistance CDIP : seulement « Partage d'ecran » et « Parametres » (ni Connexion ni Discussion)\n"
+        "    if (isAndroid && !bind.isOutgoingOnly()) {\n"
+        "      _pages.add(ServerPage());\n"
+        "    }\n"
+        "    _pages.add(SettingsPage());\n",
+        "onglets de la barre du bas (home_page.dart)")
+    ecrire(accueil, s)
+
+
 def remplacer_exactement(texte: str, ancien: str, nouveau: str, etiquette: str) -> str:
     assert texte.count(ancien) == 1, "motif introuvable ou multiple : " + etiquette
     return texte.replace(ancien, nouveau)
@@ -408,6 +439,9 @@ def main() -> None:
 
     # 11. service de partage d'écran démarré dès l'ouverture de l'application
     corriger_demarrage_auto(racine)
+
+    # 12. barre du bas : seulement « Partage d'écran » et « Paramètres »
+    corriger_onglets(racine)
 
     print("modifications appliquées : serveur, clé, nom « %s », paquet %s, Android %s minimum" % (nom, paquet, sdk_min))
 
