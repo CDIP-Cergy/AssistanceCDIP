@@ -1178,7 +1178,7 @@ def corriger_retour_apres_autorisation(racine: pathlib.Path) -> None:
         "fun revenirQuandAutorise(app: Context, accordee: () -> Boolean) {\n"
         "    if (accordee()) return\n"
         "    val numero = ++surveillanceAutorisation\n"
-        "    val fin = System.currentTimeMillis() + 120000L\n"
+        "    val fin = java.lang.System.currentTimeMillis() + 120000L\n"
         "    val handler = Handler(Looper.getMainLooper())\n"
         "    handler.postDelayed(object : Runnable {\n"
         "        override fun run() {\n"
