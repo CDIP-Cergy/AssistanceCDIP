@@ -57,6 +57,9 @@ Ce que le script modifie (rien d'autre) :
  20. flutter/android/.../common.kt : quand une autorisation est demandée dans les réglages d'Android (affichage
      par-dessus les autres applications, saisie à distance), l'application revient d'elle-même au premier plan
      dès qu'elle est accordée, sans que la personne ait à toucher « Retour » plusieurs fois.
+ 21. flutter/lib/mobile/pages/server_page.dart : page de partage d'écran sans défilement (demande et autorisations côte
+     à côte en paysage, titres de cartes retirés, contenu réduit plutôt que coupé) et un seul bouton rouge pendant une
+     prise de contrôle, « Arrêter le partage » ; le bouton « Déconnecter » est retiré.
 
 Le script s'arrête avec une erreur si un motif attendu est absent : une autre version de RustDesk
 demande de vérifier les modifications avant de les appliquer.
@@ -649,7 +652,7 @@ DART_SERVER_INFO = r'''class ServerInfo extends StatelessWidget {
     final paysage =
         MediaQuery.of(context).orientation == Orientation.landscape;
     return PaddingCard(
-        title: 'Votre appareil',
+        title: paysage ? null : 'Votre appareil',
         child: paysage
             ? Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
                 Expanded(child: ConnectionStateNotification()),
@@ -669,12 +672,14 @@ DART_SERVER_INFO = r'''class ServerInfo extends StatelessWidget {
 '''
 
 DART_AUTORISATIONS = r'''    return PaddingCard(
-        title: 'Autorisations',
+        title: MediaQuery.of(context).orientation == Orientation.landscape
+            ? null
+            : 'Autorisations',
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           if (serverModel.mediaOk && !hideStopService)
             SizedBox(
                     width: double.infinity,
-                    height: 84,
+                    height: 72,
                     child: ElevatedButton.icon(
                         style: ButtonStyle(
                             backgroundColor:
@@ -765,6 +770,53 @@ DART_REFUSER_ACCEPTER = r'''    return Row(mainAxisAlignment: MainAxisAlignment.
     ]);
   }
 
+'''
+
+DART_PAGE_SANS_DEFILEMENT = r'''    return ChangeNotifierProvider.value(
+        value: gFFI.serverModel,
+        child: Consumer<ServerModel>(builder: (context, serverModel, child) {
+          // en paysage, avec un aidant connecté ou une demande : demande et autorisations côte à côte
+          final cotesACote =
+              MediaQuery.of(context).orientation == Orientation.landscape &&
+                  serverModel.clients.isNotEmpty;
+          return LayoutBuilder(
+              builder: (context, contraintes) => SingleChildScrollView(
+                    controller: gFFI.serverModel.controller,
+                    child: SizedBox(
+                      width: contraintes.maxWidth,
+                      height: contraintes.maxHeight,
+                      // filet de sécurité : le contenu est réduit pour tenir, jamais coupé
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.topCenter,
+                        child: SizedBox(
+                          width: contraintes.maxWidth,
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              buildPresetPasswordWarningMobile(),
+                              gFFI.serverModel.isStart
+                                  ? ServerInfo()
+                                  : ServiceNotRunningNotification(),
+                              if (cotesACote)
+                                const Row(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Expanded(child: ConnectionManager()),
+                                      Expanded(child: PermissionChecker()),
+                                    ])
+                              else ...[
+                                const ConnectionManager(),
+                                const PermissionChecker(),
+                              ],
+                              SizedBox.fromSize(size: const Size(0, 8.0)),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ));
+        }));
 '''
 
 
@@ -858,7 +910,7 @@ def corriger_interface(racine: pathlib.Path) -> None:
         "        contentPadding: EdgeInsets.all(0),\n"
         "        title: Text(name),\n",
         "    return SwitchListTile(\n"
-        "        contentPadding: const EdgeInsets.symmetric(vertical: 6),\n"
+        "        contentPadding: const EdgeInsets.symmetric(vertical: 2),\n"
         "        title: Text(name, style: const TextStyle(fontSize: 22)),\n",
         "interrupteurs agrandis (server_page.dart)")
     # demande de connexion : gros boutons « Refuser » et « Accepter »
@@ -1224,6 +1276,60 @@ def corriger_retour_apres_autorisation(racine: pathlib.Path) -> None:
     ecrire(commun, s)
 
 
+def corriger_page_sans_defilement(racine: pathlib.Path) -> None:
+    """Page de partage d'écran tenant entièrement à l'écran, sans défilement, et un seul bouton d'arrêt.
+
+    Avec la police système à 2,0 en paysage, la zone utile ne fait qu'environ 490 pixels de haut : la carte « Votre
+    appareil », la demande de contrôle et les autorisations, empilées, débordaient et les boutons « Accepter » ou
+    « Arrêter » étaient coupés. Maintenant :
+    - un seul bouton rouge pendant une prise de contrôle, « Arrêter le partage » : il ferme d'abord toutes les connexions
+      (ServerModel.stopService appelle closeAll, même appel que « Déconnecter ») puis arrête le service ; le bouton
+      « Déconnecter » est retiré ;
+    - en paysage, quand un aidant est connecté ou demande la main, la demande (ou la prise de contrôle en cours) et les
+      autorisations sont côte à côte sous l'état et l'identifiant ; les titres de cartes sont retirés (la place est comptée) ;
+    - le titre de la carte du demandeur dit ce qui se passe (« Demande de prise de contrôle », « Prise de contrôle en
+      cours ») ;
+    - filet de sécurité : si malgré tout le contenu dépasse (police encore plus grande, petit écran), il est réduit pour
+      tenir dans la zone au lieu d'être coupé ou de défiler."""
+    page = racine / "flutter/lib/mobile/pages/server_page.dart"
+    s = lire(page)
+    assert "Assistance CDIP : un seul bouton" not in s, "page sans défilement déjà appliquée (server_page.dart)"
+    s = remplacer_exactement(
+        s,
+        "                  client.authorized\n"
+        "                      ? _buildDisconnectButton(client)\n"
+        "                      : _buildNewConnectionHint(serverModel, client),\n",
+        "                  // Assistance CDIP : un seul bouton d'arret (« Arreter le partage », carte Autorisations)\n"
+        "                  client.authorized\n"
+        "                      ? const SizedBox.shrink()\n"
+        "                      : _buildNewConnectionHint(serverModel, client),\n",
+        "bouton « Déconnecter » retiré (server_page.dart)")
+    s = remplacer_exactement(
+        s,
+        "                title: translate(\n"
+        "                    client.isFileTransfer ? \"Transfer file\" : \"Share screen\"),\n",
+        "                title: client.isFileTransfer\n"
+        "                    ? translate(\"Transfer file\")\n"
+        "                    : (client.authorized\n"
+        "                        ? 'Prise de contrôle en cours'\n"
+        "                        : 'Demande de prise de contrôle'),\n",
+        "titre de la carte du demandeur (server_page.dart)")
+    s = remplacer_exactement(
+        s,
+        "            padding:\n"
+        "                const EdgeInsets.symmetric(vertical: 15.0, horizontal: 20.0),\n",
+        "            padding:\n"
+        "                const EdgeInsets.symmetric(vertical: 10.0, horizontal: 20.0),\n",
+        "cartes moins hautes (server_page.dart)")
+    s = _remplacer_entre(s, "    return ChangeNotifierProvider.value(\n"
+                            "        value: gFFI.serverModel,\n"
+                            "        child: Consumer<ServerModel>(\n"
+                            "            builder: (context, serverModel, child) => SingleChildScrollView(",
+                         "  }\n}\n\nvoid checkService() async {", DART_PAGE_SANS_DEFILEMENT,
+                         "page sans défilement (server_page.dart)")
+    ecrire(page, s)
+
+
 def remplacer_exactement(texte: str, ancien: str, nouveau: str, etiquette: str) -> str:
     assert texte.count(ancien) == 1, "motif introuvable ou multiple : " + etiquette
     return texte.replace(ancien, nouveau)
@@ -1328,6 +1434,9 @@ def main() -> None:
 
     # 20. retour automatique à l'application dès qu'une autorisation demandée dans les réglages est accordée
     corriger_retour_apres_autorisation(racine)
+
+    # 21. page de partage sans défilement, un seul bouton d'arrêt pendant une prise de contrôle
+    corriger_page_sans_defilement(racine)
 
     print("modifications appliquées : serveur, clé, nom « %s », paquet %s, Android %s minimum" % (nom, paquet, sdk_min))
 
