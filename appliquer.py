@@ -1193,7 +1193,7 @@ def corriger_retour_apres_autorisation(racine: pathlib.Path) -> None:
         "                } catch (e: Exception) {\n"
         "                    Log.e(\"AssistanceCDIP\", \"retour a l'application impossible\", e)\n"
         "                }\n"
-        "            } else if (System.currentTimeMillis() < fin) {\n"
+        "            } else if (java.lang.System.currentTimeMillis() < fin) {\n"
         "                handler.postDelayed(this, 400L)\n"
         "            }\n"
         "        }\n"
