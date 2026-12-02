@@ -54,6 +54,9 @@ Ce que le script modifie (rien d'autre) :
      la langue, au thème et à « À propos » ; fenêtre « Acceptez-vous ? » avec de gros boutons « Refuser » et « Accepter ».
  19. flutter/android/.../MainService.kt : à chaque demande de prise de contrôle, l'application passe d'elle-même au premier
      plan, en plein écran, au lieu de laisser seulement une petite notification en haut de l'écran.
+ 20. flutter/android/.../common.kt : quand une autorisation est demandée dans les réglages d'Android (affichage
+     par-dessus les autres applications, saisie à distance), l'application revient d'elle-même au premier plan
+     dès qu'elle est accordée, sans que la personne ait à toucher « Retour » plusieurs fois.
 
 Le script s'arrête avec une erreur si un motif attendu est absent : une autre version de RustDesk
 demande de vérifier les modifications avant de les appliquer.
@@ -1130,6 +1133,78 @@ def corriger_ouverture_sur_demande(racine: pathlib.Path) -> None:
     ecrire(service, s)
 
 
+def corriger_retour_apres_autorisation(racine: pathlib.Path) -> None:
+    """Ramène l'application au premier plan dès qu'une autorisation demandée dans les réglages d'Android est accordée.
+
+    Pour « Afficher par-dessus les autres applications » et pour la saisie à distance (service d'accessibilité), Android
+    ouvre ses réglages et la personne doit ensuite revenir elle-même, en général en touchant « Retour » deux ou trois
+    fois. Dès l'ouverture des réglages, l'application surveille maintenant l'autorisation (toutes les 0,4 s, pendant
+    2 minutes) et se remet au premier plan toute seule quand elle est accordée. Les deux autorisations passent par
+    requestPermission et startAction (common.kt) : un seul endroit à corriger."""
+    commun = racine / "flutter/android/app/src/main/kotlin/com/carriez/flutter_hbb/common.kt"
+    s = lire(commun)
+    assert "revenirQuandAutorise" not in s, "retour après autorisation déjà appliqué (common.kt)"
+    s = remplacer_exactement(
+        s,
+        "fun requestPermission(context: Context, type: String) {\n"
+        "    XXPermissions.with(context)\n",
+        "fun requestPermission(context: Context, type: String) {\n"
+        "    // Assistance CDIP : retour automatique a l'application quand l'affichage par-dessus les autres est accorde\n"
+        "    if (type == \"android.permission.SYSTEM_ALERT_WINDOW\") {\n"
+        "        val app = context.applicationContext\n"
+        "        revenirQuandAutorise(app) { Settings.canDrawOverlays(app) }\n"
+        "    }\n"
+        "    XXPermissions.with(context)\n",
+        "retour après autorisation de superposition (common.kt)")
+    s = remplacer_exactement(
+        s,
+        "fun startAction(context: Context, action: String) {\n"
+        "    try {\n",
+        "fun startAction(context: Context, action: String) {\n"
+        "    // Assistance CDIP : retour automatique a l'application quand la saisie a distance (accessibilite) est activee\n"
+        "    if (ACTION_ACCESSIBILITY_SETTINGS == action) {\n"
+        "        revenirQuandAutorise(context.applicationContext) { InputService.isOpen }\n"
+        "    }\n"
+        "    try {\n",
+        "retour après autorisation de saisie (common.kt)")
+    s = remplacer_exactement(
+        s,
+        "class AudioReader(val bufSize: Int, private val maxFrames: Int) {\n",
+        "// Assistance CDIP : surveille une autorisation demandee dans les reglages d'Android ; des qu'elle est accordee,\n"
+        "// l'application revient d'elle-meme au premier plan (la personne n'a plus a toucher Retour plusieurs fois).\n"
+        "// Une seule surveillance a la fois ; abandon au bout de 2 minutes.\n"
+        "private var surveillanceAutorisation = 0\n"
+        "\n"
+        "fun revenirQuandAutorise(app: Context, accordee: () -> Boolean) {\n"
+        "    if (accordee()) return\n"
+        "    val numero = ++surveillanceAutorisation\n"
+        "    val fin = System.currentTimeMillis() + 120000L\n"
+        "    val handler = Handler(Looper.getMainLooper())\n"
+        "    handler.postDelayed(object : Runnable {\n"
+        "        override fun run() {\n"
+        "            if (numero != surveillanceAutorisation) return\n"
+        "            if (accordee()) {\n"
+        "                try {\n"
+        "                    app.startActivity(Intent(app, MainActivity::class.java).apply {\n"
+        "                        flags = Intent.FLAG_ACTIVITY_NEW_TASK or\n"
+        "                                Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or\n"
+        "                                Intent.FLAG_ACTIVITY_SINGLE_TOP\n"
+        "                    })\n"
+        "                } catch (e: Exception) {\n"
+        "                    Log.e(\"AssistanceCDIP\", \"retour a l'application impossible\", e)\n"
+        "                }\n"
+        "            } else if (System.currentTimeMillis() < fin) {\n"
+        "                handler.postDelayed(this, 400L)\n"
+        "            }\n"
+        "        }\n"
+        "    }, 1000L)\n"
+        "}\n"
+        "\n"
+        "class AudioReader(val bufSize: Int, private val maxFrames: Int) {\n",
+        "surveillance des autorisations (common.kt)")
+    ecrire(commun, s)
+
+
 def remplacer_exactement(texte: str, ancien: str, nouveau: str, etiquette: str) -> str:
     assert texte.count(ancien) == 1, "motif introuvable ou multiple : " + etiquette
     return texte.replace(ancien, nouveau)
@@ -1231,6 +1306,9 @@ def main() -> None:
 
     # 19. l'application passe au premier plan, en plein écran, à chaque demande de prise de contrôle
     corriger_ouverture_sur_demande(racine)
+
+    # 20. retour automatique à l'application dès qu'une autorisation demandée dans les réglages est accordée
+    corriger_retour_apres_autorisation(racine)
 
     print("modifications appliquées : serveur, clé, nom « %s », paquet %s, Android %s minimum" % (nom, paquet, sdk_min))
 
