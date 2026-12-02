@@ -619,18 +619,17 @@ DART_SERVER_INFO = r'''class ServerInfo extends StatelessWidget {
       }
     }
 
-    return PaddingCard(
-        title: 'Votre appareil',
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+    Widget blocIdentifiant(CrossAxisAlignment alignement) {
+      return Column(
+          crossAxisAlignment: alignement,
+          mainAxisSize: MainAxisSize.min,
           children: [
-            ConnectionStateNotification().marginOnly(bottom: 16),
             const Text('Votre identifiant',
                 style: TextStyle(
                     fontSize: 20,
                     fontWeight: FontWeight.bold,
                     color: Colors.grey)),
-            Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+            Row(mainAxisSize: MainAxisSize.min, children: [
               Text(
                 model.serverId.value.text,
                 style: const TextStyle(fontSize: 40, fontWeight: FontWeight.bold),
@@ -642,8 +641,28 @@ DART_SERVER_INFO = r'''class ServerInfo extends StatelessWidget {
                     copyToClipboard(model.serverId.value.text.trim());
                   })
             ]),
-          ],
-        ));
+          ]);
+    }
+
+    // en paysage : état à gauche, identifiant à droite sur la même ligne, pour laisser la place
+    // à la demande de prise de contrôle (boutons « Refuser » / « Accepter ») sans défiler
+    final paysage =
+        MediaQuery.of(context).orientation == Orientation.landscape;
+    return PaddingCard(
+        title: 'Votre appareil',
+        child: paysage
+            ? Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
+                Expanded(child: ConnectionStateNotification()),
+                const SizedBox(width: 24),
+                blocIdentifiant(CrossAxisAlignment.end),
+              ])
+            : Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  ConnectionStateNotification().marginOnly(bottom: 16),
+                  blocIdentifiant(CrossAxisAlignment.start),
+                ],
+              ));
   }
 }
 
