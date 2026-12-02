@@ -52,6 +52,8 @@ Ce que le script modifie (rien d'autre) :
      se ferme.
  18. flutter/lib/mobile/pages/settings_page.dart et flutter/lib/models/server_model.dart : page « Paramètres » réduite à
      la langue, au thème et à « À propos » ; fenêtre « Acceptez-vous ? » avec de gros boutons « Refuser » et « Accepter ».
+ 19. flutter/android/.../MainService.kt : à chaque demande de prise de contrôle, l'application passe d'elle-même au premier
+     plan, en plein écran, au lieu de laisser seulement une petite notification en haut de l'écran.
 
 Le script s'arrête avec une erreur si un motif attendu est absent : une autre version de RustDesk
 demande de vérifier les modifications avant de les appliquer.
@@ -1085,6 +1087,49 @@ def corriger_finitions(racine: pathlib.Path) -> None:
     ecrire(modele, s)
 
 
+def corriger_ouverture_sur_demande(racine: pathlib.Path) -> None:
+    """Ouvre l'application en plein écran à chaque demande de prise de contrôle.
+
+    Quand l'application est en arrière-plan (cas habituel : Facilotab est au premier plan), une demande de prise de
+    contrôle ne produisait qu'une petite notification en haut de l'écran : la personne devait deviner qu'il fallait la
+    toucher pour voir la fenêtre « Acceptez-vous ? ». Le service (MainService) ramène maintenant l'activité principale
+    au premier plan dès qu'il poste cette notification. Une application peut démarrer une activité depuis l'arrière-plan
+    quand l'autorisation « Afficher par-dessus les autres applications » est accordée, ce qui est le cas : c'est elle
+    qui affiche l'icône flottante de bordure. La notification reste en secours si Android refuse le démarrage."""
+    service = racine / "flutter/android/app/src/main/kotlin/com/carriez/flutter_hbb/MainService.kt"
+    s = lire(service)
+    assert "ouvrirSurDemande" not in s, "ouverture sur demande déjà appliquée (MainService.kt)"
+    s = remplacer_exactement(
+        s,
+        "            .build()\n"
+        "        notificationManager.notify(getClientNotifyID(clientID), notification)\n"
+        "    }\n"
+        "\n"
+        "    private fun onClientAuthorizedNotification(\n",
+        "            .build()\n"
+        "        notificationManager.notify(getClientNotifyID(clientID), notification)\n"
+        "        ouvrirSurDemande()\n"
+        "    }\n"
+        "\n"
+        "    // Assistance CDIP : la fenetre d'acceptation s'affiche en plein ecran, sans attendre un toucher sur la notification\n"
+        "    private fun ouvrirSurDemande() {\n"
+        "        try {\n"
+        "            val intent = Intent(this, MainActivity::class.java).apply {\n"
+        "                flags = Intent.FLAG_ACTIVITY_NEW_TASK or\n"
+        "                        Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or\n"
+        "                        Intent.FLAG_ACTIVITY_SINGLE_TOP\n"
+        "            }\n"
+        "            startActivity(intent)\n"
+        "        } catch (e: Exception) {\n"
+        "            Log.e(logTag, \"ouverture de l'application sur demande impossible\", e)\n"
+        "        }\n"
+        "    }\n"
+        "\n"
+        "    private fun onClientAuthorizedNotification(\n",
+        "ouverture de l'application sur demande (MainService.kt)")
+    ecrire(service, s)
+
+
 def remplacer_exactement(texte: str, ancien: str, nouveau: str, etiquette: str) -> str:
     assert texte.count(ancien) == 1, "motif introuvable ou multiple : " + etiquette
     return texte.replace(ancien, nouveau)
@@ -1183,6 +1228,9 @@ def main() -> None:
 
     # 18. page Paramètres épurée, fenêtre d'acceptation à gros boutons
     corriger_finitions(racine)
+
+    # 19. l'application passe au premier plan, en plein écran, à chaque demande de prise de contrôle
+    corriger_ouverture_sur_demande(racine)
 
     print("modifications appliquées : serveur, clé, nom « %s », paquet %s, Android %s minimum" % (nom, paquet, sdk_min))
 
