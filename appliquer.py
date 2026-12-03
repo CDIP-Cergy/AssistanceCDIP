@@ -60,6 +60,9 @@ Ce que le script modifie (rien d'autre) :
  21. flutter/lib/mobile/pages/server_page.dart : page de partage d'écran sans défilement (demande et autorisations côte
      à côte en paysage, titres de cartes retirés, contenu réduit plutôt que coupé) et un seul bouton rouge pendant une
      prise de contrôle, « Arrêter le partage » ; le bouton « Déconnecter » est retiré.
+ 22. src/lang/fr.rs, en.rs, de.rs, flutter/android/app/src/main/res/values*/strings.xml et AndroidManifest.xml : les textes
+     de l'interface ajoutés ci-dessus passent par translate() (clés « cdip_… ») avec leurs versions française, anglaise et
+     allemande ; description et libellé du service de saisie traduits dans les réglages d'accessibilité d'Android.
 
 Le script s'arrête avec une erreur si un motif attendu est absent : une autre version de RustDesk
 demande de vérifier les modifications avant de les appliquer.
@@ -226,11 +229,14 @@ def corriger_a_propos(racine: pathlib.Path, hote: str) -> None:
     s = lire(reglages)
     s = remplacer_exactement(
         s, "\nconst url = 'https://rustdesk.com/';\n",
-        "\nconst url = '%s';\nconst _mentionLegale = '%s';\n" % (URL_SOURCES, MENTION_LEGALE), "adresse de la page À propos")
+        "\nconst url = '%s';\n"
+        "// Assistance CDIP : mention legale traduite ({app} = nom du logiciel d'origine, que translate() ne doit pas remplacer)\n"
+        "String _mentionLegale() =>\n"
+        "    translate('cdip_legal_notice').replaceAll('{app}', 'RustDesk');\n" % URL_SOURCES, "adresse de la page À propos")
     s = remplacer_exactement(s, "              const url = 'https://rustdesk.com/';\n",
                              "              const url = '%s';\n" % URL_SOURCES, "adresse de la fenêtre À propos")
     assert s.count("Text('rustdesk.com',") == 2, "texte du site introuvable dans settings_page.dart"
-    s = s.replace("Text('rustdesk.com',", "Text(_mentionLegale,")
+    s = s.replace("Text('rustdesk.com',", "Text(_mentionLegale(),")
     s = remplacer_exactement(
         s,
         "                  launchUrlString('https://rustdesk.com/privacy.html'),\n",
@@ -547,15 +553,14 @@ DART_SERVICE_ARRETE = r'''class ServiceNotRunningNotification extends StatelessW
     final serverModel = Provider.of<ServerModel>(context);
 
     return PaddingCard(
-        title: 'Le partage d’écran est arrêté',
+        title: translate('cdip_service_stopped'),
         titleIcon: const Icon(Icons.warning_amber_sharp,
             color: Colors.redAccent, size: 32),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text(
-                    'Appuyez sur le bouton pour permettre à votre aidant de voir votre écran.',
-                    style: TextStyle(fontSize: 20))
+            Text(translate('cdip_service_stopped_tip'),
+                    style: const TextStyle(fontSize: 20))
                 .marginOnly(bottom: 16),
             SizedBox(
                 width: double.infinity,
@@ -565,8 +570,8 @@ DART_SERVICE_ARRETE = r'''class ServiceNotRunningNotification extends StatelessW
                     onPressed: () {
                       serverModel.toggleService();
                     },
-                    label: const Text('Démarrer le partage',
-                        style: TextStyle(
+                    label: Text(translate('cdip_start_sharing'),
+                        style: const TextStyle(
                             fontSize: 26, fontWeight: FontWeight.bold)))),
           ],
         ));
@@ -601,22 +606,23 @@ DART_SERVER_INFO = r'''class ServerInfo extends StatelessWidget {
           const Icon(Icons.warning_amber_sharp,
                   color: colorNegative, size: iconSize)
               .marginOnly(right: 15),
-          const Expanded(
-              child: Text('Le service n’est pas prêt : vérifiez la connexion Internet',
+          Expanded(
+              child: Text(translate('cdip_not_ready'),
                   style: textStyleStatus))
         ]);
       } else if (serverModel.connectStatus == 0) {
         return Row(children: [
           SizedBox(width: 32, height: 32, child: CircularProgressIndicator())
               .marginOnly(left: 2, right: 17),
-          const Expanded(child: Text('Connexion en cours…', style: textStyleStatus))
+          Expanded(
+              child: Text(translate('cdip_connecting'), style: textStyleStatus))
         ]);
       } else {
         return Row(children: [
           const Icon(Icons.check_circle, color: colorPositive, size: iconSize)
               .marginOnly(right: 15),
-          const Expanded(
-              child: Text('Prêt : votre aidant peut se connecter',
+          Expanded(
+              child: Text(translate('cdip_ready'),
                   style: textStyleStatus))
         ]);
       }
@@ -627,8 +633,8 @@ DART_SERVER_INFO = r'''class ServerInfo extends StatelessWidget {
           crossAxisAlignment: alignement,
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Text('Votre identifiant',
-                style: TextStyle(
+            Text(translate('cdip_your_id'),
+                style: const TextStyle(
                     fontSize: 20,
                     fontWeight: FontWeight.bold,
                     color: Colors.grey)),
@@ -652,7 +658,7 @@ DART_SERVER_INFO = r'''class ServerInfo extends StatelessWidget {
     final paysage =
         MediaQuery.of(context).orientation == Orientation.landscape;
     return PaddingCard(
-        title: paysage ? null : 'Votre appareil',
+        title: paysage ? null : translate('cdip_your_device'),
         child: paysage
             ? Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
                 Expanded(child: ConnectionStateNotification()),
@@ -674,7 +680,7 @@ DART_SERVER_INFO = r'''class ServerInfo extends StatelessWidget {
 DART_AUTORISATIONS = r'''    return PaddingCard(
         title: MediaQuery.of(context).orientation == Orientation.landscape
             ? null
-            : 'Autorisations',
+            : translate('cdip_permissions'),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           if (serverModel.mediaOk && !hideStopService)
             SizedBox(
@@ -686,19 +692,19 @@ DART_AUTORISATIONS = r'''    return PaddingCard(
                                 MaterialStateProperty.all(Colors.red)),
                         icon: const Icon(Icons.stop, size: 40),
                         onPressed: serverModel.toggleService,
-                        label: const Text('Arrêter le partage',
-                            style: TextStyle(
+                        label: Text(translate('cdip_stop_sharing'),
+                            style: const TextStyle(
                                 fontSize: 26, fontWeight: FontWeight.bold))))
                 .marginOnly(bottom: 12),
           if (!hideStopService || !serverModel.mediaOk)
-            PermissionRow('Voir mon écran', serverModel.mediaOk,
+            PermissionRow(translate('cdip_see_screen'), serverModel.mediaOk,
                 serverModel.toggleService),
-          PermissionRow('Laisser mon aidant utiliser la tablette',
+          PermissionRow(translate('cdip_allow_helper'),
               serverModel.inputOk, serverModel.toggleInput),
           ExpansionTile(
             tilePadding: EdgeInsets.zero,
-            title: const Text('Autres autorisations',
-                style: TextStyle(fontSize: 22)),
+            title: Text(translate('cdip_other_permissions'),
+                style: const TextStyle(fontSize: 22)),
             children: [
               PermissionRow(
                 translate("Transfer file"),
@@ -749,7 +755,8 @@ DART_REFUSER_ACCEPTER = r'''    return Row(mainAxisAlignment: MainAxisAlignment.
       SizedBox(
               height: 64,
               child: OutlinedButton(
-                  child: const Text('Refuser', style: TextStyle(fontSize: 22)),
+                  child: Text(translate('cdip_refuse'),
+                      style: const TextStyle(fontSize: 22)),
                   onPressed: () {
                     serverModel.sendLoginResponse(client, false);
                   }))
@@ -761,9 +768,9 @@ DART_REFUSER_ACCEPTER = r'''    return Row(mainAxisAlignment: MainAxisAlignment.
                 style: ButtonStyle(
                     backgroundColor: MaterialStateProperty.all(Colors.green)),
                 icon: const Icon(Icons.check, size: 32),
-                label: const Text('Accepter',
-                    style:
-                        TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
+                label: Text(translate('cdip_accept'),
+                    style: const TextStyle(
+                        fontSize: 22, fontWeight: FontWeight.bold)),
                 onPressed: () {
                   serverModel.sendLoginResponse(client, true);
                 })),
@@ -855,8 +862,8 @@ def corriger_interface(racine: pathlib.Path) -> None:
         "                      backgroundColor: Colors.white,\n"
         "                      foregroundColor: MyTheme.accent),\n"
         "                  icon: const Icon(Icons.home, size: 32),\n"
-        "                  label: const Text('Accueil',\n"
-        "                      style: TextStyle(\n"
+        "                  label: Text(translate('cdip_home'),\n"
+        "                      style: const TextStyle(\n"
         "                          fontSize: 22, fontWeight: FontWeight.bold)),\n"
         "                  onPressed: () {\n"
         "                    SystemNavigator.pop();\n"
@@ -1142,8 +1149,8 @@ def corriger_finitions(racine: pathlib.Path) -> None:
         "              height: 72,\n"
         "              child: OutlinedButton(\n"
         "                  onPressed: cancel,\n"
-        "                  child: const Text('Refuser',\n"
-        "                      style: TextStyle(fontSize: 24)))),\n"
+        "                  child: Text(translate('cdip_refuse'),\n"
+        "                      style: const TextStyle(fontSize: 24)))),\n"
         "          if (approveMode != 'password')\n"
         "            SizedBox(\n"
         "                height: 72,\n"
@@ -1152,8 +1159,8 @@ def corriger_finitions(racine: pathlib.Path) -> None:
         "                        backgroundColor:\n"
         "                            MaterialStateProperty.all(Colors.green)),\n"
         "                    icon: const Icon(Icons.check, size: 32),\n"
-        "                    label: const Text('Accepter',\n"
-        "                        style: TextStyle(\n"
+        "                    label: Text(translate('cdip_accept'),\n"
+        "                        style: const TextStyle(\n"
         "                            fontSize: 24, fontWeight: FontWeight.bold)),\n"
         "                    onPressed: submit)),\n"
         "        ],\n",
@@ -1311,8 +1318,8 @@ def corriger_page_sans_defilement(racine: pathlib.Path) -> None:
         "                title: client.isFileTransfer\n"
         "                    ? translate(\"Transfer file\")\n"
         "                    : (client.authorized\n"
-        "                        ? 'Prise de contrôle en cours'\n"
-        "                        : 'Demande de prise de contrôle'),\n",
+        "                        ? translate('cdip_control_in_progress')\n"
+        "                        : translate('cdip_control_request')),\n",
         "titre de la carte du demandeur (server_page.dart)")
     s = remplacer_exactement(
         s,
@@ -1328,6 +1335,113 @@ def corriger_page_sans_defilement(racine: pathlib.Path) -> None:
                          "  }\n}\n\nvoid checkService() async {", DART_PAGE_SANS_DEFILEMENT,
                          "page sans défilement (server_page.dart)")
     ecrire(page, s)
+
+
+# Textes de l'interface propres à Assistance CDIP : (clé, français, anglais, allemand).
+# translate() cherche dans la langue choisie, puis en anglais, puis renvoie la clé : toute autre langue voit l'anglais.
+# {nom} est remplacé par le nom de l'application au moment de la compilation.
+TRADUCTIONS = [
+    ("cdip_service_stopped", "Le partage d’écran est arrêté", "Screen sharing is stopped",
+     "Die Bildschirmfreigabe ist beendet"),
+    ("cdip_service_stopped_tip", "Appuyez sur le bouton pour permettre à votre aidant de voir votre écran.",
+     "Press the button to let your helper see your screen.",
+     "Tippen Sie auf die Schaltfläche, damit Ihr Helfer Ihren Bildschirm sehen kann."),
+    ("cdip_start_sharing", "Démarrer le partage", "Start sharing", "Freigabe starten"),
+    ("cdip_not_ready", "Le service n’est pas prêt : vérifiez la connexion Internet",
+     "The service is not ready: check your Internet connection",
+     "Der Dienst ist nicht bereit: Prüfen Sie Ihre Internetverbindung"),
+    ("cdip_connecting", "Connexion en cours…", "Connecting…", "Verbindung wird hergestellt …"),
+    ("cdip_ready", "Prêt : votre aidant peut se connecter", "Ready: your helper can connect",
+     "Bereit: Ihr Helfer kann sich verbinden"),
+    ("cdip_your_id", "Votre identifiant", "Your ID", "Ihre ID"),
+    ("cdip_your_device", "Votre appareil", "Your device", "Ihr Gerät"),
+    ("cdip_permissions", "Autorisations", "Permissions", "Berechtigungen"),
+    ("cdip_stop_sharing", "Arrêter le partage", "Stop sharing", "Freigabe beenden"),
+    ("cdip_see_screen", "Voir mon écran", "See my screen", "Meinen Bildschirm anzeigen"),
+    ("cdip_allow_helper", "Laisser mon aidant utiliser la tablette", "Let my helper use the tablet",
+     "Meinem Helfer die Bedienung des Tablets erlauben"),
+    ("cdip_other_permissions", "Autres autorisations", "Other permissions", "Weitere Berechtigungen"),
+    ("cdip_refuse", "Refuser", "Decline", "Ablehnen"),
+    ("cdip_accept", "Accepter", "Accept", "Annehmen"),
+    ("cdip_control_in_progress", "Prise de contrôle en cours", "Remote control in progress",
+     "Fernsteuerung läuft"),
+    ("cdip_control_request", "Demande de prise de contrôle", "Remote control request",
+     "Anfrage zur Fernsteuerung"),
+    ("cdip_home", "Accueil", "Home", "Start"),
+    ("cdip_legal_notice", MENTION_LEGALE.replace("RustDesk", "{app}"),
+     "GNU AGPL v3 licence, no warranty. Based on {app} (© Purslane Ltd.). "
+     "Source code: github.com/CDIP-Cergy/AssistanceCDIP",
+     "Lizenz GNU AGPL v3, ohne Gewährleistung. Basiert auf {app} (© Purslane Ltd.). "
+     "Quellcode: github.com/CDIP-Cergy/AssistanceCDIP"),
+    # le service de saisie s'appelle « <nom> (saisie) » dans les réglages d'accessibilité d'Android : le texte qui
+    # dit quoi activer doit citer ce libellé, dans chaque langue
+    ("android_input_permission_tip2",
+     "Veuillez accéder à la page suivante des paramètres système, puis recherchez et accédez à la section "
+     "[Services installés] ; activez ensuite le service [{nom} (saisie)].",
+     "Please go to the next system settings page, find and enter [Installed Services], then turn on the "
+     "[{nom} (input)] service.",
+     "Bitte öffnen Sie die nächste Seite der Systemeinstellungen, suchen Sie den Bereich [Installierte Dienste] "
+     "und aktivieren Sie dort den Dienst [{nom} (Eingabe)]."),
+]
+
+# libellés propres à Android (langue du système) : service de saisie, description du service d'accessibilité
+TEXTES_ANDROID = {
+    "": {
+        "cdip_service_saisie": "{nom} (input)",
+    },
+    "fr": {
+        "accessibility_service_description": "Permet à d’autres appareils de contrôler votre tablette par des "
+                                             "touchers virtuels, lorsque le partage d’écran de {nom} est établi.",
+        "foreground_service_special_use_subtype": "Garde {nom} disponible pour les connexions autorisées et les "
+                                                  "notifications au premier plan, sans démarrer la capture d’écran "
+                                                  "avant l’accord de la personne.",
+        "cdip_service_saisie": "{nom} (saisie)",
+    },
+    "de": {
+        "accessibility_service_description": "Ermöglicht anderen Geräten, Ihr Tablet per virtuellem Tippen zu "
+                                             "steuern, sobald die Bildschirmfreigabe von {nom} aktiv ist.",
+        "foreground_service_special_use_subtype": "Hält {nom} für autorisierte Verbindungen und Benachrichtigungen "
+                                                  "im Vordergrund bereit, ohne die Bildschirmaufnahme vor der "
+                                                  "Zustimmung der Person zu starten.",
+        "cdip_service_saisie": "{nom} (Eingabe)",
+    },
+}
+
+
+def corriger_traductions(racine: pathlib.Path, nom: str) -> None:
+    """Application utilisable en français, en anglais et en allemand.
+
+    Les textes de l'interface ajoutés par les étapes précédentes étaient écrits en français dans le code ; ils passent
+    maintenant par translate() de RustDesk avec des clés « cdip_… ». Les tables sont complétées ici :
+    - src/lang/fr.rs, en.rs, de.rs : un couple (clé, texte) par texte (voir TRADUCTIONS) ; la langue est celle du
+      système, ou celle choisie dans « Paramètres » ; toute langue sans table propre retombe sur l'anglais ;
+    - res/values/strings.xml (anglais, par défaut), values-fr et values-de : description du service d'accessibilité et
+      libellé du service de saisie que la personne voit dans les réglages d'Android."""
+    colonnes = {"fr": 1, "en": 2, "de": 3}
+    for code, i in colonnes.items():
+        fichier = racine / ("src/lang/%s.rs" % code)
+        s = lire(fichier)
+        assert "cdip_service_stopped" not in s, "traductions déjà ajoutées (%s.rs)" % code
+        fin = "    ].iter().cloned().collect();\n"
+        assert s.count(fin) == 1, "fin de table introuvable (%s.rs)" % code
+        lignes = "".join('        ("%s", "%s"),\n' % (t[0], t[i].replace("{nom}", nom)) for t in TRADUCTIONS)
+        ecrire(fichier, s.replace(fin, lignes + fin))
+
+    res = racine / "flutter/android/app/src/main/res"
+    defaut = res / "values/strings.xml"
+    s = lire(defaut)
+    assert "cdip_service_saisie" not in s, "textes Android déjà ajoutés (strings.xml)"
+    ajout = "".join('    <string name="%s">%s</string>\n' % (k, v.replace("{nom}", nom))
+                    for k, v in TEXTES_ANDROID[""].items())
+    assert s.count("</resources>") == 1, "strings.xml inattendu"
+    ecrire(defaut, s.replace("</resources>", ajout + "</resources>"))
+    for code in ("fr", "de"):
+        dossier = res / ("values-" + code)
+        dossier.mkdir(exist_ok=True)
+        lignes = "".join('    <string name="%s">%s</string>\n' % (k, v.replace("{nom}", nom))
+                         for k, v in TEXTES_ANDROID[code].items())
+        ecrire(dossier / "strings.xml", '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n' + lignes
+               + "</resources>\n")
 
 
 def remplacer_exactement(texte: str, ancien: str, nouveau: str, etiquette: str) -> str:
@@ -1377,7 +1491,7 @@ def main() -> None:
     s = lire(manifeste)
     assert s.count('android:label="RustDesk Input"') == 1 and s.count('android:label="RustDesk"') == 1, \
         "libellés introuvables dans AndroidManifest.xml"
-    s = s.replace('android:label="RustDesk Input"', 'android:label="%s (saisie)"' % nom)
+    s = s.replace('android:label="RustDesk Input"', 'android:label="@string/cdip_service_saisie"')
     s = s.replace('android:label="RustDesk"', 'android:label="%s"' % nom)
     ecrire(manifeste, s)
 
@@ -1437,6 +1551,9 @@ def main() -> None:
 
     # 21. page de partage sans défilement, un seul bouton d'arrêt pendant une prise de contrôle
     corriger_page_sans_defilement(racine)
+
+    # 22. application en français, en anglais et en allemand (langue du système ou choix dans Paramètres)
+    corriger_traductions(racine, nom)
 
     print("modifications appliquées : serveur, clé, nom « %s », paquet %s, Android %s minimum" % (nom, paquet, sdk_min))
 
