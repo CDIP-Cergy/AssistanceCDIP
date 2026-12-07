@@ -1384,7 +1384,9 @@ TRADUCTIONS = [
      "und aktivieren Sie dort den Dienst [{nom} (Eingabe)]."),
 ]
 
-# libellés propres à Android (langue du système) : service de saisie, description du service d'accessibilité
+# libellés propres à Android (langue du système) : service de saisie, description du service d'accessibilité.
+# Pas de traduction de foreground_service_special_use_subtype : le manifeste la référence (PROPERTY_SPECIAL_USE_FGS_SUBTYPE)
+# et le contrôle lintVitalRelease refuse qu'une ressource référencée par le manifeste varie selon la langue.
 TEXTES_ANDROID = {
     "": {
         "cdip_service_saisie": "{nom} (input)",
@@ -1392,17 +1394,11 @@ TEXTES_ANDROID = {
     "fr": {
         "accessibility_service_description": "Permet à d’autres appareils de contrôler votre tablette par des "
                                              "touchers virtuels, lorsque le partage d’écran de {nom} est établi.",
-        "foreground_service_special_use_subtype": "Garde {nom} disponible pour les connexions autorisées et les "
-                                                  "notifications au premier plan, sans démarrer la capture d’écran "
-                                                  "avant l’accord de la personne.",
         "cdip_service_saisie": "{nom} (saisie)",
     },
     "de": {
         "accessibility_service_description": "Ermöglicht anderen Geräten, Ihr Tablet per virtuellem Tippen zu "
                                              "steuern, sobald die Bildschirmfreigabe von {nom} aktiv ist.",
-        "foreground_service_special_use_subtype": "Hält {nom} für autorisierte Verbindungen und Benachrichtigungen "
-                                                  "im Vordergrund bereit, ohne die Bildschirmaufnahme vor der "
-                                                  "Zustimmung der Person zu starten.",
         "cdip_service_saisie": "{nom} (Eingabe)",
     },
 }
