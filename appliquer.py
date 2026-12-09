@@ -63,6 +63,11 @@ Ce que le script modifie (rien d'autre) :
  22. src/lang/fr.rs, en.rs, de.rs, flutter/android/app/src/main/res/values*/strings.xml et AndroidManifest.xml : les textes
      de l'interface ajoutés ci-dessus passent par translate() (clés « cdip_… ») avec leurs versions française, anglaise et
      allemande ; description et libellé du service de saisie traduits dans les réglages d'accessibilité d'Android.
+ 23. flutter/android/.../common.kt, PermissionRequestTransparentActivity.kt, MainService.kt et server_page.dart : plus
+     d'écran noir chez l'aidant. Tant que la fenêtre « Démarrer l'enregistrement ou la diffusion ? » d'Android est
+     ouverte, l'application ne se remet plus d'elle-même au premier plan (la fenêtre restait cachée derrière) ; si un
+     aidant est accepté alors que la capture n'est pas autorisée, la fenêtre est redemandée et l'image part dès qu'elle
+     est acceptée ; la tablette affiche « Votre écran n'est pas encore partagé » au lieu de « Prêt ».
 
 Le script s'arrête avec une erreur si un motif attendu est absent : une autre version de RustDesk
 demande de vérifier les modifications avant de les appliquer.
@@ -1337,6 +1342,135 @@ def corriger_page_sans_defilement(racine: pathlib.Path) -> None:
     ecrire(page, s)
 
 
+def corriger_ecran_noir(racine: pathlib.Path) -> None:
+    """Plus d'écran noir quand la fenêtre « Démarrer l'enregistrement ou la diffusion ? » d'Android n'a pas été acceptée.
+
+    Constaté le 09/12/2026 sur la Tab 60 (journal Android) : la demande de prise de contrôle d'un aidant est arrivée une
+    seconde après l'ouverture de cette fenêtre. L'ouverture sur demande (étape 19) a remis l'application au premier plan :
+    la fenêtre d'Android est passée derrière, n'a jamais été acceptée, et l'aidant, une fois accepté, ne recevait aucune
+    image (« startCapture fail, mediaProjection is null »). Rien ne le signalait, ni sur la tablette ni chez l'aidant.
+    Maintenant :
+    - tant que cette fenêtre d'Android est ouverte, l'application ne se remet jamais d'elle-même au premier plan
+      (ouverture sur demande, retour après autorisation) : la fenêtre reste devant la personne ;
+    - si un aidant est accepté alors que la capture n'est pas autorisée, la fenêtre d'Android est redemandée aussitôt ;
+      dès que la personne touche « Démarrer », l'image part vers l'aidant sans autre manipulation ;
+    - la tablette n'affiche plus « Prêt » quand son écran n'est pas partagé, mais « Votre écran n'est pas encore
+      partagé »."""
+    android = racine / "flutter/android/app/src/main/kotlin/com/carriez/flutter_hbb"
+
+    # 1. fenêtre de capture d'Android ouverte : repère commun (common.kt, après l'étape 20)
+    commun = android / "common.kt"
+    s = lire(commun)
+    assert "demandeCaptureEnCours" not in s, "correction de l'écran noir déjà appliquée (common.kt)"
+    s = remplacer_exactement(
+        s,
+        "private var surveillanceAutorisation = 0\n",
+        "private var surveillanceAutorisation = 0\n"
+        "\n"
+        "// Assistance CDIP : heure d'ouverture de la fenetre de capture d'ecran d'Android (0 = fermee). Tant qu'elle est\n"
+        "// ouverte, l'application ne doit pas se remettre au premier plan : la fenetre passerait derriere et ne serait\n"
+        "// jamais acceptee. Au-dela de 2 minutes, le repere est ignore (fenetre fermee sans retour).\n"
+        "@Volatile\n"
+        "var demandeCaptureDepuis = 0L\n"
+        "\n"
+        "fun demandeCaptureEnCours(): Boolean {\n"
+        "    val depuis = demandeCaptureDepuis\n"
+        "    return depuis != 0L && java.lang.System.currentTimeMillis() - depuis < 120000L\n"
+        "}\n",
+        "repère de la fenêtre de capture (common.kt)")
+    s = remplacer_exactement(
+        s,
+        "            if (accordee()) {\n"
+        "                try {\n"
+        "                    app.startActivity(",
+        "            if (accordee()) {\n"
+        "                // fenetre de capture d'Android ouverte : ne pas la recouvrir\n"
+        "                if (demandeCaptureEnCours()) return\n"
+        "                try {\n"
+        "                    app.startActivity(",
+        "retour après autorisation sans recouvrir la fenêtre de capture (common.kt)")
+    ecrire(commun, s)
+
+    # 2. la fenêtre transparente qui ouvre celle d'Android pose et retire le repère
+    transparente = android / "PermissionRequestTransparentActivity.kt"
+    s = lire(transparente)
+    s = remplacer_exactement(
+        s,
+        "            ACT_REQUEST_MEDIA_PROJECTION -> {\n",
+        "            ACT_REQUEST_MEDIA_PROJECTION -> {\n"
+        "                demandeCaptureDepuis = java.lang.System.currentTimeMillis()\n",
+        "repère posé à l'ouverture de la fenêtre de capture (PermissionRequestTransparentActivity.kt)")
+    s = remplacer_exactement(
+        s,
+        "    private fun launchService(mediaProjectionResultIntent: Intent) {\n",
+        "    override fun onDestroy() {\n"
+        "        demandeCaptureDepuis = 0L\n"
+        "        super.onDestroy()\n"
+        "    }\n"
+        "\n"
+        "    private fun launchService(mediaProjectionResultIntent: Intent) {\n",
+        "repère retiré à la fermeture (PermissionRequestTransparentActivity.kt)")
+    ecrire(transparente, s)
+
+    # 3. service : pas d'ouverture sur demande par-dessus la fenêtre de capture ; capture non autorisée au moment où un
+    #    aidant est accepté -> la fenêtre d'Android est redemandée, la capture démarre dès qu'elle est acceptée
+    service = android / "MainService.kt"
+    s = lire(service)
+    s = remplacer_exactement(
+        s,
+        "    private fun ouvrirSurDemande() {\n"
+        "        try {\n",
+        "    private fun ouvrirSurDemande() {\n"
+        "        // fenetre de capture d'Android ouverte : ne pas la recouvrir (la notification reste)\n"
+        "        if (demandeCaptureEnCours()) return\n"
+        "        try {\n",
+        "ouverture sur demande sans recouvrir la fenêtre de capture (MainService.kt)")
+    s = remplacer_exactement(
+        s,
+        "        if (mediaProjection == null) {\n"
+        "            Log.w(logTag, \"startCapture fail,mediaProjection is null\")\n"
+        "            return false\n"
+        "        }\n",
+        "        if (mediaProjection == null) {\n"
+        "            Log.w(logTag, \"startCapture fail,mediaProjection is null\")\n"
+        "            // Assistance CDIP : redemander la fenetre de capture d'Android ; replaceMediaProjection demarre la\n"
+        "            // capture des qu'elle est acceptee (captureRestartPending)\n"
+        "            captureRestartPending = true\n"
+        "            captureRestartInVoiceCall = inVoiceCall\n"
+        "            if (!demandeCaptureEnCours()) {\n"
+        "                Log.d(logTag, \"capture non autorisee : nouvelle demande a Android\")\n"
+        "                requestMediaProjection()\n"
+        "            }\n"
+        "            return false\n"
+        "        }\n",
+        "nouvelle demande de capture quand un aidant est accepté (MainService.kt)")
+    ecrire(service, s)
+
+    # 4. état affiché : « Prêt » seulement si l'écran est réellement partagé
+    page = racine / "flutter/lib/mobile/pages/server_page.dart"
+    s = lire(page)
+    s = remplacer_exactement(
+        s,
+        "      } else {\n"
+        "        return Row(children: [\n"
+        "          const Icon(Icons.check_circle, color: colorPositive, size: iconSize)\n",
+        "      } else if (!serverModel.mediaOk) {\n"
+        "        // Assistance CDIP : connecte au serveur, mais la capture d'ecran n'est pas autorisee\n"
+        "        return Row(children: [\n"
+        "          const Icon(Icons.warning_amber_sharp,\n"
+        "                  color: Colors.orange, size: iconSize)\n"
+        "              .marginOnly(right: 15),\n"
+        "          Expanded(\n"
+        "              child: Text(translate('cdip_screen_not_shared'),\n"
+        "                  style: textStyleStatus))\n"
+        "        ]);\n"
+        "      } else {\n"
+        "        return Row(children: [\n"
+        "          const Icon(Icons.check_circle, color: colorPositive, size: iconSize)\n",
+        "état « écran pas encore partagé » (server_page.dart)")
+    ecrire(page, s)
+
+
 # Textes de l'interface propres à Assistance CDIP : (clé, français, anglais, allemand).
 # translate() cherche dans la langue choisie, puis en anglais, puis renvoie la clé : toute autre langue voit l'anglais.
 # {nom} est remplacé par le nom de l'application au moment de la compilation.
@@ -1353,6 +1487,8 @@ TRADUCTIONS = [
     ("cdip_connecting", "Connexion en cours…", "Connecting…", "Verbindung wird hergestellt …"),
     ("cdip_ready", "Prêt : votre aidant peut se connecter", "Ready: your helper can connect",
      "Bereit: Ihr Helfer kann sich verbinden"),
+    ("cdip_screen_not_shared", "Votre écran n’est pas encore partagé", "Your screen is not shared yet",
+     "Ihr Bildschirm wird noch nicht freigegeben"),
     ("cdip_your_id", "Votre identifiant", "Your ID", "Ihre ID"),
     ("cdip_your_device", "Votre appareil", "Your device", "Ihr Gerät"),
     ("cdip_permissions", "Autorisations", "Permissions", "Berechtigungen"),
@@ -1550,6 +1686,9 @@ def main() -> None:
 
     # 22. application en français, en anglais et en allemand (langue du système ou choix dans Paramètres)
     corriger_traductions(racine, nom)
+
+    # 23. plus d'écran noir : fenêtre de capture d'Android jamais recouverte, redemandée si un aidant est accepté sans elle
+    corriger_ecran_noir(racine)
 
     print("modifications appliquées : serveur, clé, nom « %s », paquet %s, Android %s minimum" % (nom, paquet, sdk_min))
 
