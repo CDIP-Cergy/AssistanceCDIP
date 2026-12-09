@@ -1455,20 +1455,57 @@ def corriger_ecran_noir(racine: pathlib.Path) -> None:
         "        return Row(children: [\n"
         "          const Icon(Icons.check_circle, color: colorPositive, size: iconSize)\n",
         "      } else if (!serverModel.mediaOk) {\n"
-        "        // Assistance CDIP : connecte au serveur, mais la capture d'ecran n'est pas autorisee\n"
-        "        return Row(children: [\n"
-        "          const Icon(Icons.warning_amber_sharp,\n"
-        "                  color: Colors.orange, size: iconSize)\n"
-        "              .marginOnly(right: 15),\n"
-        "          Expanded(\n"
-        "              child: Text(translate('cdip_screen_not_shared'),\n"
-        "                  style: textStyleStatus))\n"
-        "        ]);\n"
+        "        // Assistance CDIP : connecte au serveur, mais la capture d'ecran n'est pas autorisee (fenetre d'Android\n"
+        "        // annulee, fermee par un toucher a cote, ou autorisation expiree) : gros bouton pour la redemander\n"
+        "        return Column(\n"
+        "            crossAxisAlignment: CrossAxisAlignment.start,\n"
+        "            mainAxisSize: MainAxisSize.min,\n"
+        "            children: [\n"
+        "              Row(children: [\n"
+        "                const Icon(Icons.warning_amber_sharp,\n"
+        "                        color: Colors.orange, size: iconSize)\n"
+        "                    .marginOnly(right: 15),\n"
+        "                Expanded(\n"
+        "                    child: Text(translate('cdip_screen_not_shared'),\n"
+        "                        style: textStyleStatus))\n"
+        "              ]),\n"
+        "              const SizedBox(height: 12),\n"
+        "              SizedBox(\n"
+        "                  width: double.infinity,\n"
+        "                  height: 64,\n"
+        "                  child: ElevatedButton.icon(\n"
+        "                      style: ButtonStyle(\n"
+        "                          backgroundColor:\n"
+        "                              MaterialStateProperty.all(Colors.orange)),\n"
+        "                      icon: const Icon(Icons.screen_share, size: 32),\n"
+        "                      onPressed: serverModel.toggleService,\n"
+        "                      label: Text(translate('cdip_show_my_screen'),\n"
+        "                          style: const TextStyle(\n"
+        "                              fontSize: 22, fontWeight: FontWeight.bold)))),\n"
+        "            ]);\n"
         "      } else {\n"
         "        return Row(children: [\n"
         "          const Icon(Icons.check_circle, color: colorPositive, size: iconSize)\n",
         "état « écran pas encore partagé » (server_page.dart)")
     ecrire(page, s)
+
+    # 5. service démarré mais capture non autorisée : « Voir mon écran » et le gros bouton redemandent la fenêtre
+    #    d'Android (au lieu de proposer d'arrêter le service)
+    modele = racine / "flutter/lib/models/server_model.dart"
+    s = lire(modele)
+    s = remplacer_exactement(
+        s,
+        "  toggleService() async {\n"
+        "    if (_isStart) {\n",
+        "  toggleService() async {\n"
+        "    // Assistance CDIP : service demarre mais capture non autorisee -> redemander la fenetre d'Android\n"
+        "    if (isAndroid && _isStart && !_mediaOk) {\n"
+        "      await parent.target?.invokeMethod(\"init_service\");\n"
+        "      return;\n"
+        "    }\n"
+        "    if (_isStart) {\n",
+        "nouvelle demande de capture depuis l'application (server_model.dart)")
+    ecrire(modele, s)
 
 
 # Textes de l'interface propres à Assistance CDIP : (clé, français, anglais, allemand).
@@ -1489,6 +1526,8 @@ TRADUCTIONS = [
      "Bereit: Ihr Helfer kann sich verbinden"),
     ("cdip_screen_not_shared", "Votre écran n’est pas encore partagé", "Your screen is not shared yet",
      "Ihr Bildschirm wird noch nicht freigegeben"),
+    ("cdip_show_my_screen", "Montrer mon écran à mon aidant", "Show my screen to my helper",
+     "Meinem Helfer meinen Bildschirm zeigen"),
     ("cdip_your_id", "Votre identifiant", "Your ID", "Ihre ID"),
     ("cdip_your_device", "Votre appareil", "Your device", "Ihr Gerät"),
     ("cdip_permissions", "Autorisations", "Permissions", "Berechtigungen"),
