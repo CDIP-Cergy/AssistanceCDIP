@@ -68,6 +68,9 @@ Ce que le script modifie (rien d'autre) :
      ouverte, l'application ne se remet plus d'elle-même au premier plan (la fenêtre restait cachée derrière) ; si un
      aidant est accepté alors que la capture n'est pas autorisée, la fenêtre est redemandée et l'image part dès qu'elle
      est acceptée ; la tablette affiche « Votre écran n'est pas encore partagé » au lieu de « Prêt ».
+ 24. flutter/android/.../MainActivity.kt, FloatingWindowService.kt, MainService.kt, common.kt et home_page.dart : le
+     bouton « Accueil » ouvre l'écran d'accueil de la tablette au lieu de revenir à l'application précédente, et
+     « Arrêter le service » de l'icône flottante arrête le service même quand l'interface est fermée.
 
 Le script s'arrête avec une erreur si un motif attendu est absent : une autre version de RustDesk
 demande de vérifier les modifications avant de les appliquer.
@@ -1508,6 +1511,146 @@ def corriger_ecran_noir(racine: pathlib.Path) -> None:
     ecrire(modele, s)
 
 
+def corriger_accueil_et_arret(racine: pathlib.Path) -> None:
+    """Bouton « Accueil » qui ramène vraiment à l'accueil, et « Arrêter le service » de l'icône flottante qui marche toujours.
+
+    Remarques de Morgan (Mantis #42897, 10/12/2026) :
+    - le bouton « Accueil » fermait l'application (SystemNavigator.pop) : Android revenait à l'application ouverte juste
+      avant, par exemple les réglages d'autorisation d'Android. Maintenant il ouvre l'écran d'accueil de la tablette
+      (celui qu'Android y a installé, en général Facilotab) ; l'application reste derrière, prête, sans être fermée ;
+    - « Arrêter le service » du menu de l'icône flottante ne faisait rien pendant une prise de contrôle : l'ordre passait
+      par l'interface de l'application, qui n'existe plus une fois celle-ci fermée (bouton « Accueil », application
+      balayée). Maintenant, si l'interface est fermée, le service est arrêté directement : capture d'écran arrêtée,
+      notification et icône retirées, puis l'application se termine, ce qui coupe la connexion de l'aidant. Si
+      l'interface est ouverte, l'arrêt passe comme avant par l'application (« Arrêter le partage »)."""
+    android = racine / "flutter/android/app/src/main/kotlin/com/carriez/flutter_hbb"
+
+    # 1. commun : nom de l'ordre d'arrêt direct et état de l'interface
+    commun = android / "common.kt"
+    s = lire(commun)
+    assert "ACT_CDIP_ARRET_SERVICE" not in s, "arrêt direct déjà ajouté (common.kt)"
+    s = remplacer_exactement(
+        s,
+        "const val ACT_LOGIN_REQ_NOTIFY = \"LOGIN_REQ_NOTIFY\"\n",
+        "const val ACT_LOGIN_REQ_NOTIFY = \"LOGIN_REQ_NOTIFY\"\n"
+        "// Assistance CDIP : arret du service demande par l'icone flottante quand l'interface est fermee\n"
+        "const val ACT_CDIP_ARRET_SERVICE = \"CDIP_ARRET_SERVICE\"\n"
+        "// Assistance CDIP : vrai tant que l'interface (MainActivity et son moteur Flutter) existe\n"
+        "@Volatile\n"
+        "var interfaceOuverte = false\n",
+        "ordre d'arrêt direct (common.kt)")
+    ecrire(commun, s)
+
+    # 2. activité : état de l'interface, et ouverture de l'écran d'accueil de la tablette
+    activite = android / "MainActivity.kt"
+    s = lire(activite)
+    s = remplacer_exactement(
+        s,
+        "        initFlutterChannel(flutterMethodChannel!!)\n",
+        "        initFlutterChannel(flutterMethodChannel!!)\n"
+        "        interfaceOuverte = true\n",
+        "interface ouverte (MainActivity.kt)")
+    s = remplacer_exactement(
+        s,
+        "        Log.e(logTag, \"onDestroy\")\n",
+        "        Log.e(logTag, \"onDestroy\")\n"
+        "        if (isFinishing) {\n"
+        "            interfaceOuverte = false\n"
+        "        }\n",
+        "interface fermée (MainActivity.kt)")
+    s = remplacer_exactement(
+        s,
+        "                \"stop_service\" -> {\n",
+        "                \"cdip_accueil\" -> {\n"
+        "                    // Assistance CDIP : ecran d'accueil de la tablette (Facilotab en general), pas l'appli precedente\n"
+        "                    try {\n"
+        "                        startActivity(Intent(Intent.ACTION_MAIN).apply {\n"
+        "                            addCategory(Intent.CATEGORY_HOME)\n"
+        "                            flags = Intent.FLAG_ACTIVITY_NEW_TASK\n"
+        "                        })\n"
+        "                        result.success(true)\n"
+        "                    } catch (e: Exception) {\n"
+        "                        Log.e(logTag, \"cdip_accueil: $e\")\n"
+        "                        result.success(false)\n"
+        "                    }\n"
+        "                }\n"
+        "                \"stop_service\" -> {\n",
+        "ouverture de l'écran d'accueil (MainActivity.kt)")
+    ecrire(activite, s)
+
+    # 3. icône flottante : arrêt direct si l'interface est fermée
+    flottante = android / "FloatingWindowService.kt"
+    s = lire(flottante)
+    s = remplacer_exactement(
+        s,
+        "    private fun stopMainService() {\n"
+        "        MainActivity.flutterMethodChannel?.invokeMethod(\"stop_service\", null)\n"
+        "    }\n",
+        "    private fun stopMainService() {\n"
+        "        // Assistance CDIP : interface fermee (bouton Accueil, appli balayee) -> arret direct du service\n"
+        "        val canal = MainActivity.flutterMethodChannel\n"
+        "        if (interfaceOuverte && canal != null) {\n"
+        "            canal.invokeMethod(\"stop_service\", null)\n"
+        "        } else {\n"
+        "            Log.d(logTag, \"Assistance CDIP : interface fermee, arret direct du service\")\n"
+        "            startService(Intent(this, MainService::class.java).apply {\n"
+        "                action = ACT_CDIP_ARRET_SERVICE\n"
+        "            })\n"
+        "        }\n"
+        "    }\n",
+        "arrêt depuis l'icône flottante (FloatingWindowService.kt)")
+    ecrire(flottante, s)
+
+    # 4. service : arrêt direct, puis fin de l'application (coupe aussi la connexion de l'aidant)
+    service = android / "MainService.kt"
+    s = lire(service)
+    s = remplacer_exactement(
+        s,
+        "        super.onStartCommand(intent, flags, startId)\n"
+        "        if (intent?.action == ACT_INIT_MEDIA_PROJECTION_AND_SERVICE) {\n",
+        "        super.onStartCommand(intent, flags, startId)\n"
+        "        if (intent?.action == ACT_CDIP_ARRET_SERVICE) {\n"
+        "            // Assistance CDIP : arret demande par l'icone flottante, interface fermee\n"
+        "            Log.d(logTag, \"Assistance CDIP : arret direct du service\")\n"
+        "            destroy()\n"
+        "            Handler(Looper.getMainLooper()).postDelayed({\n"
+        "                android.os.Process.killProcess(android.os.Process.myPid())\n"
+        "            }, 800)\n"
+        "            return START_NOT_STICKY\n"
+        "        }\n"
+        "        if (intent?.action == ACT_INIT_MEDIA_PROJECTION_AND_SERVICE) {\n",
+        "arrêt direct du service (MainService.kt)")
+    # application balayée de la liste des applications récentes : l'interface n'existe plus
+    s = remplacer_exactement(
+        s,
+        "        Log.d(logTag, \"onTaskRemoved, closing outgoing sessions\")\n",
+        "        Log.d(logTag, \"onTaskRemoved, closing outgoing sessions\")\n"
+        "        interfaceOuverte = false\n",
+        "interface fermée quand l'application est balayée (MainService.kt)")
+    ecrire(service, s)
+
+    # 5. bouton « Accueil » : écran d'accueil de la tablette ; à défaut, fermeture comme avant
+    accueil = racine / "flutter/lib/mobile/pages/home_page.dart"
+    s = lire(accueil)
+    s = remplacer_exactement(
+        s,
+        "                  onPressed: () {\n"
+        "                    SystemNavigator.pop();\n"
+        "                  },\n",
+        "                  onPressed: () async {\n"
+        "                    // Assistance CDIP : ecran d'accueil de la tablette, pas l'application ouverte avant\n"
+        "                    bool ok = false;\n"
+        "                    try {\n"
+        "                      ok = await gFFI.invokeMethod('cdip_accueil');\n"
+        "                    } catch (e) {\n"
+        "                      ok = false;\n"
+        "                    }\n"
+        "                    if (!ok) SystemNavigator.pop();\n"
+        "                  },\n",
+        "bouton Accueil vers l'écran d'accueil de la tablette (home_page.dart)")
+    ecrire(accueil, s)
+
+
 # Textes de l'interface propres à Assistance CDIP : (clé, français, anglais, allemand).
 # translate() cherche dans la langue choisie, puis en anglais, puis renvoie la clé : toute autre langue voit l'anglais.
 # {nom} est remplacé par le nom de l'application au moment de la compilation.
@@ -1728,6 +1871,9 @@ def main() -> None:
 
     # 23. plus d'écran noir : fenêtre de capture d'Android jamais recouverte, redemandée si un aidant est accepté sans elle
     corriger_ecran_noir(racine)
+
+    # 24. bouton Accueil vers l'écran d'accueil de la tablette ; « Arrêter le service » de l'icône flottante toujours actif
+    corriger_accueil_et_arret(racine)
 
     print("modifications appliquées : serveur, clé, nom « %s », paquet %s, Android %s minimum" % (nom, paquet, sdk_min))
 
