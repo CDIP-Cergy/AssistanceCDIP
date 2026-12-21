@@ -63,6 +63,14 @@ Ce que le script modifie (rien d'autre) :
  22. src/lang/fr.rs, en.rs, de.rs, flutter/android/app/src/main/res/values*/strings.xml et AndroidManifest.xml : les textes
      de l'interface ajoutés ci-dessus passent par translate() (clés « cdip_… ») avec leurs versions française, anglaise et
      allemande ; description et libellé du service de saisie traduits dans les réglages d'accessibilité d'Android.
+ 23. flutter/android/.../common.kt, PermissionRequestTransparentActivity.kt, MainService.kt et server_page.dart : plus
+     d'écran noir chez l'aidant. Tant que la fenêtre « Démarrer l'enregistrement ou la diffusion ? » d'Android est
+     ouverte, l'application ne se remet plus d'elle-même au premier plan (la fenêtre restait cachée derrière) ; si un
+     aidant est accepté alors que la capture n'est pas autorisée, la fenêtre est redemandée et l'image part dès qu'elle
+     est acceptée ; la tablette affiche « Votre écran n'est pas encore partagé » au lieu de « Prêt ».
+ 24. flutter/android/.../MainActivity.kt, FloatingWindowService.kt, MainService.kt, common.kt et home_page.dart : le
+     bouton « Accueil » ouvre l'écran d'accueil de la tablette au lieu de revenir à l'application précédente, et
+     « Arrêter le service » de l'icône flottante arrête le service même quand l'interface est fermée.
 
 Le script s'arrête avec une erreur si un motif attendu est absent : une autre version de RustDesk
 demande de vérifier les modifications avant de les appliquer.
@@ -1337,6 +1345,312 @@ def corriger_page_sans_defilement(racine: pathlib.Path) -> None:
     ecrire(page, s)
 
 
+def corriger_ecran_noir(racine: pathlib.Path) -> None:
+    """Plus d'écran noir quand la fenêtre « Démarrer l'enregistrement ou la diffusion ? » d'Android n'a pas été acceptée.
+
+    Constaté le 09/12/2026 sur la Tab 60 (journal Android) : la demande de prise de contrôle d'un aidant est arrivée une
+    seconde après l'ouverture de cette fenêtre. L'ouverture sur demande (étape 19) a remis l'application au premier plan :
+    la fenêtre d'Android est passée derrière, n'a jamais été acceptée, et l'aidant, une fois accepté, ne recevait aucune
+    image (« startCapture fail, mediaProjection is null »). Rien ne le signalait, ni sur la tablette ni chez l'aidant.
+    Maintenant :
+    - tant que cette fenêtre d'Android est ouverte, l'application ne se remet jamais d'elle-même au premier plan
+      (ouverture sur demande, retour après autorisation) : la fenêtre reste devant la personne ;
+    - si un aidant est accepté alors que la capture n'est pas autorisée, la fenêtre d'Android est redemandée aussitôt ;
+      dès que la personne touche « Démarrer », l'image part vers l'aidant sans autre manipulation ;
+    - la tablette n'affiche plus « Prêt » quand son écran n'est pas partagé, mais « Votre écran n'est pas encore
+      partagé »."""
+    android = racine / "flutter/android/app/src/main/kotlin/com/carriez/flutter_hbb"
+
+    # 1. fenêtre de capture d'Android ouverte : repère commun (common.kt, après l'étape 20)
+    commun = android / "common.kt"
+    s = lire(commun)
+    assert "demandeCaptureEnCours" not in s, "correction de l'écran noir déjà appliquée (common.kt)"
+    s = remplacer_exactement(
+        s,
+        "private var surveillanceAutorisation = 0\n",
+        "private var surveillanceAutorisation = 0\n"
+        "\n"
+        "// Assistance CDIP : heure d'ouverture de la fenetre de capture d'ecran d'Android (0 = fermee). Tant qu'elle est\n"
+        "// ouverte, l'application ne doit pas se remettre au premier plan : la fenetre passerait derriere et ne serait\n"
+        "// jamais acceptee. Au-dela de 2 minutes, le repere est ignore (fenetre fermee sans retour).\n"
+        "@Volatile\n"
+        "var demandeCaptureDepuis = 0L\n"
+        "\n"
+        "fun demandeCaptureEnCours(): Boolean {\n"
+        "    val depuis = demandeCaptureDepuis\n"
+        "    return depuis != 0L && java.lang.System.currentTimeMillis() - depuis < 120000L\n"
+        "}\n",
+        "repère de la fenêtre de capture (common.kt)")
+    s = remplacer_exactement(
+        s,
+        "            if (accordee()) {\n"
+        "                try {\n"
+        "                    app.startActivity(",
+        "            if (accordee()) {\n"
+        "                // fenetre de capture d'Android ouverte : ne pas la recouvrir\n"
+        "                if (demandeCaptureEnCours()) return\n"
+        "                try {\n"
+        "                    app.startActivity(",
+        "retour après autorisation sans recouvrir la fenêtre de capture (common.kt)")
+    ecrire(commun, s)
+
+    # 2. la fenêtre transparente qui ouvre celle d'Android pose et retire le repère
+    transparente = android / "PermissionRequestTransparentActivity.kt"
+    s = lire(transparente)
+    s = remplacer_exactement(
+        s,
+        "            ACT_REQUEST_MEDIA_PROJECTION -> {\n",
+        "            ACT_REQUEST_MEDIA_PROJECTION -> {\n"
+        "                demandeCaptureDepuis = java.lang.System.currentTimeMillis()\n",
+        "repère posé à l'ouverture de la fenêtre de capture (PermissionRequestTransparentActivity.kt)")
+    s = remplacer_exactement(
+        s,
+        "    private fun launchService(mediaProjectionResultIntent: Intent) {\n",
+        "    override fun onDestroy() {\n"
+        "        demandeCaptureDepuis = 0L\n"
+        "        super.onDestroy()\n"
+        "    }\n"
+        "\n"
+        "    private fun launchService(mediaProjectionResultIntent: Intent) {\n",
+        "repère retiré à la fermeture (PermissionRequestTransparentActivity.kt)")
+    ecrire(transparente, s)
+
+    # 3. service : pas d'ouverture sur demande par-dessus la fenêtre de capture ; capture non autorisée au moment où un
+    #    aidant est accepté -> la fenêtre d'Android est redemandée, la capture démarre dès qu'elle est acceptée
+    service = android / "MainService.kt"
+    s = lire(service)
+    s = remplacer_exactement(
+        s,
+        "    private fun ouvrirSurDemande() {\n"
+        "        try {\n",
+        "    private fun ouvrirSurDemande() {\n"
+        "        // fenetre de capture d'Android ouverte : ne pas la recouvrir (la notification reste)\n"
+        "        if (demandeCaptureEnCours()) return\n"
+        "        try {\n",
+        "ouverture sur demande sans recouvrir la fenêtre de capture (MainService.kt)")
+    s = remplacer_exactement(
+        s,
+        "        if (mediaProjection == null) {\n"
+        "            Log.w(logTag, \"startCapture fail,mediaProjection is null\")\n"
+        "            return false\n"
+        "        }\n",
+        "        if (mediaProjection == null) {\n"
+        "            Log.w(logTag, \"startCapture fail,mediaProjection is null\")\n"
+        "            // Assistance CDIP : redemander la fenetre de capture d'Android ; replaceMediaProjection demarre la\n"
+        "            // capture des qu'elle est acceptee (captureRestartPending)\n"
+        "            captureRestartPending = true\n"
+        "            captureRestartInVoiceCall = inVoiceCall\n"
+        "            if (!demandeCaptureEnCours()) {\n"
+        "                Log.d(logTag, \"capture non autorisee : nouvelle demande a Android\")\n"
+        "                requestMediaProjection()\n"
+        "            }\n"
+        "            return false\n"
+        "        }\n",
+        "nouvelle demande de capture quand un aidant est accepté (MainService.kt)")
+    ecrire(service, s)
+
+    # 4. état affiché : « Prêt » seulement si l'écran est réellement partagé
+    page = racine / "flutter/lib/mobile/pages/server_page.dart"
+    s = lire(page)
+    s = remplacer_exactement(
+        s,
+        "      } else {\n"
+        "        return Row(children: [\n"
+        "          const Icon(Icons.check_circle, color: colorPositive, size: iconSize)\n",
+        "      } else if (!serverModel.mediaOk) {\n"
+        "        // Assistance CDIP : connecte au serveur, mais la capture d'ecran n'est pas autorisee (fenetre d'Android\n"
+        "        // annulee, fermee par un toucher a cote, ou autorisation expiree) : gros bouton pour la redemander\n"
+        "        return Column(\n"
+        "            crossAxisAlignment: CrossAxisAlignment.start,\n"
+        "            mainAxisSize: MainAxisSize.min,\n"
+        "            children: [\n"
+        "              Row(children: [\n"
+        "                const Icon(Icons.warning_amber_sharp,\n"
+        "                        color: Colors.orange, size: iconSize)\n"
+        "                    .marginOnly(right: 15),\n"
+        "                Expanded(\n"
+        "                    child: Text(translate('cdip_screen_not_shared'),\n"
+        "                        style: textStyleStatus))\n"
+        "              ]),\n"
+        "              const SizedBox(height: 12),\n"
+        "              SizedBox(\n"
+        "                  width: double.infinity,\n"
+        "                  height: 64,\n"
+        "                  child: ElevatedButton.icon(\n"
+        "                      style: ButtonStyle(\n"
+        "                          backgroundColor:\n"
+        "                              MaterialStateProperty.all(Colors.orange)),\n"
+        "                      icon: const Icon(Icons.screen_share, size: 32),\n"
+        "                      onPressed: serverModel.toggleService,\n"
+        "                      label: Text(translate('cdip_show_my_screen'),\n"
+        "                          style: const TextStyle(\n"
+        "                              fontSize: 22, fontWeight: FontWeight.bold)))),\n"
+        "            ]);\n"
+        "      } else {\n"
+        "        return Row(children: [\n"
+        "          const Icon(Icons.check_circle, color: colorPositive, size: iconSize)\n",
+        "état « écran pas encore partagé » (server_page.dart)")
+    ecrire(page, s)
+
+    # 5. service démarré mais capture non autorisée : « Voir mon écran » et le gros bouton redemandent la fenêtre
+    #    d'Android (au lieu de proposer d'arrêter le service)
+    modele = racine / "flutter/lib/models/server_model.dart"
+    s = lire(modele)
+    s = remplacer_exactement(
+        s,
+        "  toggleService() async {\n"
+        "    if (_isStart) {\n",
+        "  toggleService() async {\n"
+        "    // Assistance CDIP : service demarre mais capture non autorisee -> redemander la fenetre d'Android\n"
+        "    if (isAndroid && _isStart && !_mediaOk) {\n"
+        "      await parent.target?.invokeMethod(\"init_service\");\n"
+        "      return;\n"
+        "    }\n"
+        "    if (_isStart) {\n",
+        "nouvelle demande de capture depuis l'application (server_model.dart)")
+    ecrire(modele, s)
+
+
+def corriger_accueil_et_arret(racine: pathlib.Path) -> None:
+    """Bouton « Accueil » qui ramène vraiment à l'accueil, et « Arrêter le service » de l'icône flottante qui marche toujours.
+
+    Remarques de Morgan (Mantis #42897, 10/12/2026) :
+    - le bouton « Accueil » fermait l'application (SystemNavigator.pop) : Android revenait à l'application ouverte juste
+      avant, par exemple les réglages d'autorisation d'Android. Maintenant il ouvre l'écran d'accueil de la tablette
+      (celui qu'Android y a installé, en général Facilotab) ; l'application reste derrière, prête, sans être fermée ;
+    - « Arrêter le service » du menu de l'icône flottante ne faisait rien pendant une prise de contrôle : l'ordre passait
+      par l'interface de l'application, qui n'existe plus une fois celle-ci fermée (bouton « Accueil », application
+      balayée). Maintenant, si l'interface est fermée, le service est arrêté directement : capture d'écran arrêtée,
+      notification et icône retirées, puis l'application se termine, ce qui coupe la connexion de l'aidant. Si
+      l'interface est ouverte, l'arrêt passe comme avant par l'application (« Arrêter le partage »)."""
+    android = racine / "flutter/android/app/src/main/kotlin/com/carriez/flutter_hbb"
+
+    # 1. commun : nom de l'ordre d'arrêt direct et état de l'interface
+    commun = android / "common.kt"
+    s = lire(commun)
+    assert "ACT_CDIP_ARRET_SERVICE" not in s, "arrêt direct déjà ajouté (common.kt)"
+    s = remplacer_exactement(
+        s,
+        "const val ACT_LOGIN_REQ_NOTIFY = \"LOGIN_REQ_NOTIFY\"\n",
+        "const val ACT_LOGIN_REQ_NOTIFY = \"LOGIN_REQ_NOTIFY\"\n"
+        "// Assistance CDIP : arret du service demande par l'icone flottante quand l'interface est fermee\n"
+        "const val ACT_CDIP_ARRET_SERVICE = \"CDIP_ARRET_SERVICE\"\n"
+        "// Assistance CDIP : vrai tant que l'interface (MainActivity et son moteur Flutter) existe\n"
+        "@Volatile\n"
+        "var interfaceOuverte = false\n",
+        "ordre d'arrêt direct (common.kt)")
+    ecrire(commun, s)
+
+    # 2. activité : état de l'interface, et ouverture de l'écran d'accueil de la tablette
+    activite = android / "MainActivity.kt"
+    s = lire(activite)
+    s = remplacer_exactement(
+        s,
+        "        initFlutterChannel(flutterMethodChannel!!)\n",
+        "        initFlutterChannel(flutterMethodChannel!!)\n"
+        "        interfaceOuverte = true\n",
+        "interface ouverte (MainActivity.kt)")
+    s = remplacer_exactement(
+        s,
+        "        Log.e(logTag, \"onDestroy\")\n",
+        "        Log.e(logTag, \"onDestroy\")\n"
+        "        if (isFinishing) {\n"
+        "            interfaceOuverte = false\n"
+        "        }\n",
+        "interface fermée (MainActivity.kt)")
+    s = remplacer_exactement(
+        s,
+        "                \"stop_service\" -> {\n",
+        "                \"cdip_accueil\" -> {\n"
+        "                    // Assistance CDIP : ecran d'accueil de la tablette (Facilotab en general), pas l'appli precedente\n"
+        "                    try {\n"
+        "                        startActivity(Intent(Intent.ACTION_MAIN).apply {\n"
+        "                            addCategory(Intent.CATEGORY_HOME)\n"
+        "                            flags = Intent.FLAG_ACTIVITY_NEW_TASK\n"
+        "                        })\n"
+        "                        result.success(true)\n"
+        "                    } catch (e: Exception) {\n"
+        "                        Log.e(logTag, \"cdip_accueil: $e\")\n"
+        "                        result.success(false)\n"
+        "                    }\n"
+        "                }\n"
+        "                \"stop_service\" -> {\n",
+        "ouverture de l'écran d'accueil (MainActivity.kt)")
+    ecrire(activite, s)
+
+    # 3. icône flottante : arrêt direct si l'interface est fermée
+    flottante = android / "FloatingWindowService.kt"
+    s = lire(flottante)
+    s = remplacer_exactement(
+        s,
+        "    private fun stopMainService() {\n"
+        "        MainActivity.flutterMethodChannel?.invokeMethod(\"stop_service\", null)\n"
+        "    }\n",
+        "    private fun stopMainService() {\n"
+        "        // Assistance CDIP : interface fermee (bouton Accueil, appli balayee) -> arret direct du service\n"
+        "        val canal = MainActivity.flutterMethodChannel\n"
+        "        if (interfaceOuverte && canal != null) {\n"
+        "            canal.invokeMethod(\"stop_service\", null)\n"
+        "        } else {\n"
+        "            Log.d(logTag, \"Assistance CDIP : interface fermee, arret direct du service\")\n"
+        "            startService(Intent(this, MainService::class.java).apply {\n"
+        "                action = ACT_CDIP_ARRET_SERVICE\n"
+        "            })\n"
+        "        }\n"
+        "    }\n",
+        "arrêt depuis l'icône flottante (FloatingWindowService.kt)")
+    ecrire(flottante, s)
+
+    # 4. service : arrêt direct, puis fin de l'application (coupe aussi la connexion de l'aidant)
+    service = android / "MainService.kt"
+    s = lire(service)
+    s = remplacer_exactement(
+        s,
+        "        super.onStartCommand(intent, flags, startId)\n"
+        "        if (intent?.action == ACT_INIT_MEDIA_PROJECTION_AND_SERVICE) {\n",
+        "        super.onStartCommand(intent, flags, startId)\n"
+        "        if (intent?.action == ACT_CDIP_ARRET_SERVICE) {\n"
+        "            // Assistance CDIP : arret demande par l'icone flottante, interface fermee\n"
+        "            Log.d(logTag, \"Assistance CDIP : arret direct du service\")\n"
+        "            destroy()\n"
+        "            Handler(Looper.getMainLooper()).postDelayed({\n"
+        "                android.os.Process.killProcess(android.os.Process.myPid())\n"
+        "            }, 800)\n"
+        "            return START_NOT_STICKY\n"
+        "        }\n"
+        "        if (intent?.action == ACT_INIT_MEDIA_PROJECTION_AND_SERVICE) {\n",
+        "arrêt direct du service (MainService.kt)")
+    # application balayée de la liste des applications récentes : l'interface n'existe plus
+    s = remplacer_exactement(
+        s,
+        "        Log.d(logTag, \"onTaskRemoved, closing outgoing sessions\")\n",
+        "        Log.d(logTag, \"onTaskRemoved, closing outgoing sessions\")\n"
+        "        interfaceOuverte = false\n",
+        "interface fermée quand l'application est balayée (MainService.kt)")
+    ecrire(service, s)
+
+    # 5. bouton « Accueil » : écran d'accueil de la tablette ; à défaut, fermeture comme avant
+    accueil = racine / "flutter/lib/mobile/pages/home_page.dart"
+    s = lire(accueil)
+    s = remplacer_exactement(
+        s,
+        "                  onPressed: () {\n"
+        "                    SystemNavigator.pop();\n"
+        "                  },\n",
+        "                  onPressed: () async {\n"
+        "                    // Assistance CDIP : ecran d'accueil de la tablette, pas l'application ouverte avant\n"
+        "                    bool ok = false;\n"
+        "                    try {\n"
+        "                      ok = await gFFI.invokeMethod('cdip_accueil');\n"
+        "                    } catch (e) {\n"
+        "                      ok = false;\n"
+        "                    }\n"
+        "                    if (!ok) SystemNavigator.pop();\n"
+        "                  },\n",
+        "bouton Accueil vers l'écran d'accueil de la tablette (home_page.dart)")
+    ecrire(accueil, s)
+
+
 # Textes de l'interface propres à Assistance CDIP : (clé, français, anglais, allemand).
 # translate() cherche dans la langue choisie, puis en anglais, puis renvoie la clé : toute autre langue voit l'anglais.
 # {nom} est remplacé par le nom de l'application au moment de la compilation.
@@ -1353,6 +1667,10 @@ TRADUCTIONS = [
     ("cdip_connecting", "Connexion en cours…", "Connecting…", "Verbindung wird hergestellt …"),
     ("cdip_ready", "Prêt : votre aidant peut se connecter", "Ready: your helper can connect",
      "Bereit: Ihr Helfer kann sich verbinden"),
+    ("cdip_screen_not_shared", "Votre écran n’est pas encore partagé", "Your screen is not shared yet",
+     "Ihr Bildschirm wird noch nicht freigegeben"),
+    ("cdip_show_my_screen", "Montrer mon écran à mon aidant", "Show my screen to my helper",
+     "Meinem Helfer meinen Bildschirm zeigen"),
     ("cdip_your_id", "Votre identifiant", "Your ID", "Ihre ID"),
     ("cdip_your_device", "Votre appareil", "Your device", "Ihr Gerät"),
     ("cdip_permissions", "Autorisations", "Permissions", "Berechtigungen"),
@@ -1550,6 +1868,12 @@ def main() -> None:
 
     # 22. application en français, en anglais et en allemand (langue du système ou choix dans Paramètres)
     corriger_traductions(racine, nom)
+
+    # 23. plus d'écran noir : fenêtre de capture d'Android jamais recouverte, redemandée si un aidant est accepté sans elle
+    corriger_ecran_noir(racine)
+
+    # 24. bouton Accueil vers l'écran d'accueil de la tablette ; « Arrêter le service » de l'icône flottante toujours actif
+    corriger_accueil_et_arret(racine)
 
     print("modifications appliquées : serveur, clé, nom « %s », paquet %s, Android %s minimum" % (nom, paquet, sdk_min))
 
