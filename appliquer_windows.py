@@ -16,6 +16,9 @@ ils sont envoyés au serveur d'assistance (https://<RD_HOST>/identite-pc) pour q
 
 La personne qui aide peut aussi échanger des fichiers pendant la prise en main acceptée. APP_VERSION (facultatif) : numéro
 affiché en bas à droite de la fenêtre.
+
+Les coordonnées envoyées sont signées avec la clé que RustDesk a créée pour ce PC et enregistrée sur le serveur d'assistance :
+personne ne peut les changer depuis un autre ordinateur. La clé privée ne quitte pas le PC.
 """
 import os
 import pathlib
@@ -73,6 +76,37 @@ fn cdip_identite() -> String {
 }
 '''
 
+# signature des coordonnées, appelée depuis l'interface par main_get_common("cdip-signature:" + texte)
+RUST_SIGNATURE = r'''
+/// Assistance CDIP : signe les coordonnées avec la clé de ce PC (Ed25519, en base64). Vide tant que le serveur
+/// d'assistance n'a pas confirmé cette clé. Le début du texte est fixé ici : l'interface ne peut rien faire signer d'autre.
+#[cfg(target_os = "windows")]
+mod cdip_signature {
+    use crate::ipc::{connect, Data};
+    use hbb_common::{sodiumoxide::crypto::sign, tokio, ResultType};
+
+    // la clé est demandée au processus connecté au serveur, comme l'identifiant (ipc::get_id) : la lire dans la
+    // configuration pourrait en créer une seconde au premier lancement
+    async fn demander_cle() -> ResultType<Option<Data>> {
+        let mut c = connect(1_000, "").await?;
+        c.send(&Data::ConfirmedKey(None)).await?;
+        c.next_timeout(1_000).await
+    }
+
+    #[tokio::main(flavor = "current_thread")]
+    pub async fn signer(texte: &str) -> String {
+        if let Ok(Some(Data::ConfirmedKey(Some((sk, _))))) = demander_cle().await {
+            if let Some(sk) = sign::SecretKey::from_slice(&sk) {
+                let message = format!("cdip-identite-pc/1\n{}", texte);
+                // sign() rend la signature (64 octets) suivie du message
+                return crate::common::encode64(&sign::sign(message.as_bytes(), &sk)[..sign::SIGNATUREBYTES]);
+            }
+        }
+        String::new()
+    }
+}
+'''
+
 DART_IDENTITE = r'''
 // --- Assistance CDIP : un seul écran, à la place de celui de RustDesk (saisie des coordonnées, puis attente) -------------
 const _cdipEncre = Color(0xFF40465C);
@@ -84,17 +118,24 @@ const _cdipTrait = Color(0xFFC5CBD5);
 const _cdipTaille = Size(420, 570);
 
 Future<bool> _cdipEnvoyer(Map<String, String> qui) async {
+  var decalage = 0; // horloge du serveur moins celle du PC, en secondes : beaucoup de PC sont mal réglés
   for (var essai = 0; essai < 10; essai++) {
     final id = (await bind.mainGetMyId()).replaceAll(' ', '');
-    if (RegExp(r'^[0-9]{6,12}$').hasMatch(id)) {
+    final heure = '${DateTime.now().millisecondsSinceEpoch ~/ 1000 + decalage}';
+    final signature = await bind.mainGetCommon(
+        key: 'cdip-signature:${[id, heure, qui['prenom'], qui['nom'], qui['email']].join('\n')}');
+    // sans signature (clé pas encore confirmée), on attend une minute, puis on envoie quand même
+    if (RegExp(r'^[0-9]{6,12}$').hasMatch(id) && (signature.isNotEmpty || essai > 5)) {
       final client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
       try {
         final requete = await client.postUrl(Uri.parse('https://CDIP_HOTE/identite-pc'));
         requete.headers.contentType = ContentType('application', 'x-www-form-urlencoded', charset: 'utf-8');
-        requete.write(Uri(queryParameters: {...qui, 'id': id}).query);
+        requete.write(Uri(queryParameters: {...qui, 'id': id, 'heure': heure, 'signature': signature}).query);
         final reponse = await requete.close();
-        await reponse.drain();
+        final corps = await reponse.transform(utf8.decoder).join();
         if (reponse.statusCode == 200) return true;
+        final serveur = jsonDecode(corps)['heure'];
+        if (serveur is int) decalage = serveur - DateTime.now().millisecondsSinceEpoch ~/ 1000;
       } catch (e) {
         debugPrint('coordonnees non envoyees: $e');
       } finally {
@@ -355,6 +396,14 @@ def corriger_identite(racine: pathlib.Path, hote: str) -> None:
         + "    #[cfg(target_os = \"windows\")]\n"
         + "    if key == \"cdip-identite\" {\n        return SyncReturn(cdip_identite());\n    }\n",
         "lecture du registre (flutter_ffi.rs)")
+    repere = "pub fn main_get_common(key: String) -> String {\n"
+    s = remplacer_exactement(
+        s, repere,
+        RUST_SIGNATURE.lstrip("\n") + "\n" + repere
+        + "    #[cfg(target_os = \"windows\")]\n"
+        + "    if let Some(texte) = key.strip_prefix(\"cdip-signature:\") {\n"
+        + "        return cdip_signature::signer(texte);\n    }\n",
+        "signature des coordonnées (flutter_ffi.rs)")
     ecrire(ffi, s)
 
 
