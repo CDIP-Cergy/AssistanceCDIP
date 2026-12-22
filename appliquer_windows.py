@@ -8,7 +8,7 @@ Assistance CDIP pour Windows : modifications appliquées aux sources de RustDesk
 
 Ne reprend de appliquer.py (Android) que ce qui vaut aussi pour un ordinateur : serveur, clé publique, nom, curseur
 distant, et aucune demande de mot de passe (la personne devant le PC accepte la demande par un clic). Les écrans
-Android ne sont pas touchés. L'icône devient le logo CDIP (Pillow requis).
+Android ne sont pas touchés. L'écran d'accueil et la barre de titre prennent les couleurs du CDIP. L'icône devient le logo CDIP (Pillow requis).
 
 En plus : l'application ne sert qu'à RECEVOIR de l'aide (pas de prise de main sur un autre appareil), et elle propose au
 client ses nom, prénom et adresse e-mail, repris de la base de registre des logiciels CDIP ; il les valide (ou corrige),
@@ -71,9 +71,14 @@ fn cdip_identite() -> String {
 '''
 
 DART_IDENTITE = r'''
-// --- Assistance CDIP : coordonnées proposées au premier lancement, envoyées au serveur d'assistance ------------------
-/// Formulaire ouvert : la fenêtre, minuscule en réception seule, est agrandie et ne doit pas être redimensionnée.
-var _cdipFormulaire = false;
+// --- Assistance CDIP : un seul écran, à la place de celui de RustDesk (saisie des coordonnées, puis attente) -------------
+const _cdipEncre = Color(0xFF40465C);
+const _cdipGris = Color(0xFF5B6177);
+const _cdipVert = Color(0xFF1F7F7D);
+const _cdipTurquoise = Color(0xFF3AB4B2);
+const _cdipTrait = Color(0xFFC5CBD5);
+// taille attendue par getIncomingOnlyHomeSize(), qui y ajoute la barre de titre et les marges
+const _cdipTaille = Size(420, 570);
 
 Future<bool> _cdipEnvoyer(Map<String, String> qui) async {
   for (var essai = 0; essai < 10; essai++) {
@@ -98,68 +103,237 @@ Future<bool> _cdipEnvoyer(Map<String, String> qui) async {
   return false;
 }
 
-Future<void> cdipCoordonnees() async {
-  Map<String, dynamic> lu = {};
-  final garde = bind.mainGetLocalOption(key: 'cdip-identite');
-  try {
-    lu = jsonDecode(garde.isNotEmpty ? garde : bind.mainGetCommonSync(key: 'cdip-identite'));
-  } catch (_) {}
-  Map<String, String> fiche(String p, String n, String m) => {'prenom': p.trim(), 'nom': n.trim(), 'email': m.trim()};
-  if (garde.isNotEmpty) {
+class CdipAccueil extends StatefulWidget {
+  const CdipAccueil({Key? key, this.erreur = ''}) : super(key: key);
+  final String erreur;
+
+  @override
+  State<CdipAccueil> createState() => _CdipAccueilState();
+}
+
+class _CdipAccueilState extends State<CdipAccueil> {
+  final _prenom = TextEditingController();
+  final _nom = TextEditingController();
+  final _email = TextEditingController();
+  var _saisie = false;
+  var _manque = false;
+  var _etat = 0; // 1 : prêt, 0 : connexion en cours, -1 : pas de liaison avec le serveur
+  Timer? _minuterie;
+
+  Map<String, String> _fiche() =>
+      {'prenom': _prenom.text.trim(), 'nom': _nom.text.trim(), 'email': _email.text.trim()};
+
+  @override
+  void initState() {
+    super.initState();
+    final garde = bind.mainGetLocalOption(key: 'cdip-identite');
+    try {
+      final Map<String, dynamic> lu =
+          jsonDecode(garde.isNotEmpty ? garde : bind.mainGetCommonSync(key: 'cdip-identite'));
+      _prenom.text = '${lu['prenom'] ?? ''}';
+      _nom.text = '${lu['nom'] ?? ''}';
+      _email.text = '${lu['email'] ?? ''}';
+    } catch (_) {}
+    _saisie = garde.isEmpty;
     // déjà validées : renvoyées à chaque lancement, sans rien demander
-    await _cdipEnvoyer(fiche('${lu['prenom'] ?? ''}', '${lu['nom'] ?? ''}', '${lu['email'] ?? ''}'));
-    return;
-  }
-  final prenom = TextEditingController(text: '${lu['prenom'] ?? ''}');
-  final nom = TextEditingController(text: '${lu['nom'] ?? ''}');
-  final email = TextEditingController(text: '${lu['email'] ?? ''}');
-  var manque = false;
-  void agrandir() {
-    if (_cdipFormulaire) windowManager.setSize(const Size(460, 480));
+    if (!_saisie) _cdipEnvoyer(_fiche());
+
+    imcomingOnlyHomeSize = _cdipTaille;
+    void dimensionner() => windowManager.setSize(getIncomingOnlyHomeSize());
+    WidgetsBinding.instance.addPostFrameCallback((_) => dimensionner());
+    // une seconde fois : au démarrage, RustDesk fixe la taille de la fenêtre à peu près au même moment
+    Future.delayed(const Duration(seconds: 1), dimensionner);
+    _minuterie = Timer.periodic(const Duration(seconds: 1), (_) => _lireEtat());
   }
 
-  _cdipFormulaire = true;
-  agrandir();
-  // une seconde fois : au démarrage, RustDesk fixe la taille de la fenêtre à peu près au même moment
-  Future.delayed(const Duration(seconds: 1), agrandir);
-  final ferme = gFFI.dialogManager.show((setState, close, context) {
-    void valider() {
-      if (nom.text.trim().isEmpty || prenom.text.trim().isEmpty) {
-        setState(() => manque = true);
-        return;
-      }
-      final qui = fiche(prenom.text, nom.text, email.text);
-      bind.mainSetLocalOption(key: 'cdip-identite', value: jsonEncode(qui));
-      close();
-      _cdipEnvoyer(qui);
+  Future<void> _lireEtat() async {
+    try {
+      final statut = jsonDecode(await bind.mainGetConnectStatus());
+      final n = statut['status_num'] as int;
+      stateGlobal.videoConnCount.value = (statut['video_conn_count'] ?? 0) as int;
+      if (mounted && n != _etat) setState(() => _etat = n);
+    } catch (_) {}
+  }
+
+  @override
+  void dispose() {
+    _minuterie?.cancel();
+    _prenom.dispose();
+    _nom.dispose();
+    _email.dispose();
+    super.dispose();
+  }
+
+  void _valider() {
+    if (_prenom.text.trim().isEmpty || _nom.text.trim().isEmpty) {
+      setState(() => _manque = true);
+      return;
     }
+    final qui = _fiche();
+    bind.mainSetLocalOption(key: 'cdip-identite', value: jsonEncode(qui));
+    setState(() => _saisie = false);
+    _cdipEnvoyer(qui);
+  }
 
-    Widget champ(String libelle, TextEditingController c) =>
-        TextField(controller: c, decoration: InputDecoration(labelText: libelle));
+  Widget _texte(String t, {double taille = 15, Color couleur = _cdipGris, FontWeight? graisse}) =>
+      Text(t, style: TextStyle(fontSize: taille, height: 1.45, color: couleur, fontWeight: graisse));
 
-    return CustomAlertDialog(
-      title: const Text('Vos coordonnées'),
-      content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-        const Text('Elles permettent au CDIP de vous reconnaître pour vous aider. '
-            'Vérifiez-les, corrigez si besoin, puis validez.'),
-        champ('Prénom', prenom),
-        champ('Nom', nom),
-        champ('Adresse e-mail', email),
-        if (manque) const Text('Indiquez au moins votre prénom et votre nom.', style: TextStyle(color: Colors.red)),
+  Widget _titre(String t) => _texte(t, taille: 23, couleur: _cdipEncre, graisse: FontWeight.w600);
+
+  Widget _champ(String libelle, TextEditingController c) {
+    OutlineInputBorder bord(Color couleur) => OutlineInputBorder(
+        borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: couleur, width: 1.5));
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        _texte(libelle, taille: 13.5, couleur: _cdipEncre, graisse: FontWeight.w600),
+        const SizedBox(height: 4),
+        TextField(
+          controller: c,
+          onSubmitted: (_) => _valider(),
+          style: const TextStyle(fontSize: 16, color: _cdipEncre),
+          decoration: InputDecoration(
+            isDense: true,
+            filled: true,
+            fillColor: Colors.white,
+            contentPadding: const EdgeInsets.symmetric(horizontal: 13, vertical: 13),
+            enabledBorder: bord(_cdipTrait),
+            focusedBorder: bord(_cdipVert),
+          ),
+        ),
       ]),
-      actions: [
-        dialogButton('Plus tard', onPressed: close, isOutline: true),
-        dialogButton('Valider', onPressed: valider),
-      ],
-      onSubmit: valider,
-      onCancel: close,
     );
-  });
-  try {
-    await ferme;
-  } finally {
-    _cdipFormulaire = false;
-    if (bind.isIncomingOnly()) windowManager.setSize(getIncomingOnlyHomeSize());
+  }
+
+  List<Widget> _formulaire() => [
+        _titre('Bonjour !'),
+        const SizedBox(height: 6),
+        _texte('Vérifiez vos coordonnées : elles nous permettent de vous reconnaître.'),
+        const SizedBox(height: 16),
+        _champ('Prénom', _prenom),
+        _champ('Nom', _nom),
+        _champ('Adresse e-mail', _email),
+        if (_manque) _texte('Indiquez au moins votre prénom et votre nom.', taille: 13.5, couleur: Colors.red),
+        const SizedBox(height: 6),
+        SizedBox(
+          height: 46,
+          child: ElevatedButton(
+            onPressed: _valider,
+            style: ElevatedButton.styleFrom(
+                backgroundColor: _cdipVert,
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8))),
+            child: const Text('Continuer', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
+          ),
+        ),
+        Center(
+          child: TextButton(
+            onPressed: () => setState(() => _saisie = false),
+            child: const Text('Plus tard',
+                style: TextStyle(fontSize: 14, color: _cdipEncre, decoration: TextDecoration.underline)),
+          ),
+        ),
+      ];
+
+  List<Widget> _attente() {
+    final arrete = Get.find<RxBool>(tag: 'stop-service');
+    return [
+      _titre('Nous pouvons vous aider'),
+      const SizedBox(height: 6),
+      _texte('Au téléphone, donnez ce numéro à votre conseiller.'),
+      const SizedBox(height: 18),
+      Container(
+        padding: const EdgeInsets.symmetric(vertical: 18, horizontal: 10),
+        decoration: BoxDecoration(color: const Color(0xFFE9F6F6), borderRadius: BorderRadius.circular(12)),
+        child: Column(children: [
+          _texte('Votre numéro d’assistance', taille: 14, couleur: _cdipEncre),
+          ValueListenableBuilder<TextEditingValue>(
+            valueListenable: gFFI.serverModel.serverId,
+            builder: (context, numero, _) => FittedBox(
+              child: SelectableText(numero.text,
+                  style: const TextStyle(fontSize: 38, fontWeight: FontWeight.w600, color: _cdipEncre)),
+            ),
+          ),
+        ]),
+      ),
+      const SizedBox(height: 18),
+      Obx(() => Row(children: [
+            Container(
+              width: 11,
+              height: 11,
+              decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: !arrete.value && _etat == 1 ? _cdipTurquoise : Colors.orange),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: arrete.value
+                  ? InkWell(
+                      onTap: () => start_service(true),
+                      child: _texte('Assistance arrêtée : cliquez ici pour la relancer',
+                          couleur: _cdipEncre, graisse: FontWeight.w600))
+                  : _texte(
+                      _etat == 1
+                          ? 'Prêt, en attente du conseiller'
+                          : (_etat == 0 ? 'Connexion en cours…' : 'Pas de liaison : vérifiez votre accès Internet'),
+                      couleur: _cdipEncre,
+                      graisse: FontWeight.w600),
+            ),
+          ])),
+      const SizedBox(height: 14),
+      _texte('Quand il vous le demandera, cliquez sur « Accepter ». '
+          'Personne ne peut voir votre écran sans votre accord.'),
+      const SizedBox(height: 18),
+      SizedBox(
+        height: 46,
+        child: OutlinedButton(
+          onPressed: () {
+            SystemNavigator.pop();
+            exit(0);
+          },
+          style: OutlinedButton.styleFrom(
+              foregroundColor: _cdipEncre,
+              side: const BorderSide(color: _cdipTrait, width: 1.5),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8))),
+          child: const Text('Quitter', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
+        ),
+      ),
+    ];
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Theme(
+      data: ThemeData.light(),
+      child: Material(
+        color: Colors.white,
+        child: SizedBox.expand(
+          child: Column(children: [
+            Expanded(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(32, 22, 32, 8),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: Image.asset('assets/cdip_logo.png', height: 40, filterQuality: FilterQuality.medium),
+                  ),
+                  const SizedBox(height: 16),
+                  if (widget.erreur.isNotEmpty) _texte(widget.erreur, taille: 13.5, couleur: Colors.red),
+                  ...(_saisie ? _formulaire() : _attente()),
+                ]),
+              ),
+            ),
+            InkWell(
+              onTap: () => launchUrl(Uri.parse('https://rustdesk.com')),
+              child: Padding(
+                padding: const EdgeInsets.all(8),
+                child: _texte('Utilise la technologie RustDesk', taille: 11, couleur: const Color(0xFF7B8193)),
+              ),
+            ),
+          ]),
+        ),
+      ),
+    );
   }
 }
 '''
@@ -177,20 +351,57 @@ def corriger_identite(racine: pathlib.Path, hote: str) -> None:
         "lecture du registre (flutter_ffi.rs)")
     ecrire(ffi, s)
 
+
+def corriger_ecran(racine: pathlib.Path, hote: str) -> None:
+    """En réception seule sous Windows, l'écran d'accueil de RustDesk est remplacé par celui du CDIP."""
     page = racine / "flutter/lib/desktop/pages/desktop_home_page.dart"
     s = lire(page)
     s = remplacer_exactement(
-        s, "    super.initState();\n    _updateTimer = periodic_immediate",
-        "    super.initState();\n"
-        "    if (isWindows) {\n"
-        "      WidgetsBinding.instance.addPostFrameCallback((_) => cdipCoordonnees());\n"
+        s, "    final isIncomingOnly = bind.isIncomingOnly();\n    return _buildBlock(\n",
+        "    final isIncomingOnly = bind.isIncomingOnly();\n"
+        "    if (isWindows && isIncomingOnly) {\n"
+        "      return _buildBlock(child: CdipAccueil(erreur: systemError));\n"
         "    }\n"
-        "    _updateTimer = periodic_immediate", "ouverture de la fenêtre (desktop_home_page.dart)")
+        "    return _buildBlock(\n", "écran d'accueil (desktop_home_page.dart)")
+    ecrire(page, s + "\n" + DART_IDENTITE.replace("CDIP_HOTE", hote.split(":")[0]))
+
+    # barre de titre : logo CDIP et nom de l'application
+    onglets = racine / "flutter/lib/desktop/pages/desktop_tab_page.dart"
+    s = lire(onglets)
     s = remplacer_exactement(
-        s, "        windowManager.setSize(getIncomingOnlyHomeSize());\n",
-        "        if (!_cdipFormulaire) windowManager.setSize(getIncomingOnlyHomeSize());\n",
-        "taille de la fenêtre (desktop_home_page.dart)")
-    ecrire(page, s + DART_IDENTITE.replace("CDIP_HOTE", hote.split(":")[0]))
+        s, "              controller: tabController,\n              tail: Offstage(\n",
+        "              controller: tabController,\n              showTitle: bind.isIncomingOnly(),\n"
+        "              tail: Offstage(\n", "titre de la fenêtre (desktop_tab_page.dart)")
+    ecrire(onglets, s)
+    barre = racine / "flutter/lib/desktop/widgets/tabbar_widget.dart"
+    s = lire(barre)
+    s = remplacer_exactement(
+        s, "child: loadIcon(16),",
+        "child: bind.isIncomingOnly()\n"
+        "                              ? Image.asset('assets/cdip_logo.png', height: 11)\n"
+        "                              : loadIcon(16),", "logo de la barre de titre (tabbar_widget.dart)")
+    s, n = re.subn(r'child: const Text\(\s*"RustDesk",\s*style: TextStyle\(fontSize: 13\),\s*\)',
+                   'child: Text(\n                              bind.mainGetAppNameSync(),\n'
+                   '                              style: const TextStyle(fontSize: 13),\n                            )', s)
+    assert n == 1, "nom de la barre de titre introuvable (tabbar_widget.dart)"
+    ecrire(barre, s)
+
+
+def corriger_proprietes(racine: pathlib.Path, nom: str) -> None:
+    """Nom affiché par Windows dans les propriétés du fichier et ses avertissements (le copyright reste)."""
+    for chemin, paires in (
+        ("flutter/windows/runner/Runner.rc", (
+            ('"FileDescription", "RustDesk Remote Desktop"', '"FileDescription", "%s"'),
+            ('"ProductName", "RustDesk"', '"ProductName", "%s"'))),
+        ("libs/portable/Cargo.toml", (
+            ('FileDescription = "RustDesk Remote Desktop"', 'FileDescription = "%s"'),
+            ('ProductName = "RustDesk"', 'ProductName = "%s"'))),
+    ):
+        fichier = racine / chemin
+        s = lire(fichier)
+        for avant, apres in paires:
+            s = remplacer_exactement(s, avant, apres % nom, "propriétés du fichier (%s)" % chemin)
+        ecrire(fichier, s)
 
 
 def corriger_reception_seule(racine: pathlib.Path) -> None:
@@ -228,6 +439,8 @@ def main() -> None:
     corriger_sans_mot_de_passe(racine)
     corriger_reception_seule(racine)
     corriger_identite(racine, hote)
+    corriger_ecran(racine, hote)
+    corriger_proprietes(racine, nom)
 
     from PIL import Image
     logo = Image.open(pathlib.Path(__file__).resolve().parent / "icone/logo-cdip.png").convert("RGBA")
@@ -237,6 +450,9 @@ def main() -> None:
     for icone in ("res/icon.ico", "res/tray-icon.ico", "flutter/windows/runner/resources/app_icon.ico"):
         assert (racine / icone).is_file(), "icône introuvable : " + icone
         carre.save(racine / icone, sizes=[(16, 16), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
+
+    # logo de l'écran d'accueil et de la barre de titre
+    logo.resize((600, round(600 * logo.height / logo.width)), Image.LANCZOS).save(racine / "flutter/assets/cdip_logo.png")
 
     print("modifications Windows appliquées : serveur, clé, nom « %s », acceptation par clic, icônes" % nom)
 
