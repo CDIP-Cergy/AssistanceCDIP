@@ -135,8 +135,8 @@ class _CdipAccueilState extends State<CdipAccueil> {
       _email.text = '${lu['email'] ?? ''}';
     } catch (_) {}
     _saisie = garde.isEmpty;
-    // déjà validées : renvoyées à chaque lancement, sans rien demander
-    if (!_saisie) _cdipEnvoyer(_fiche());
+    // à chaque lancement : signale l'heure de la demande, avec les coordonnées si elles sont déjà validées
+    _cdipEnvoyer(_saisie ? {'prenom': '', 'nom': '', 'email': ''} : _fiche());
 
     imcomingOnlyHomeSize = _cdipTaille;
     void dimensionner() => windowManager.setSize(getIncomingOnlyHomeSize());
