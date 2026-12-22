@@ -71,6 +71,8 @@ Ce que le script modifie (rien d'autre) :
  24. flutter/android/.../MainActivity.kt, FloatingWindowService.kt, MainService.kt, common.kt et home_page.dart : le
      bouton « Accueil » ouvre l'écran d'accueil de la tablette au lieu de revenir à l'application précédente, et
      « Arrêter le service » de l'icône flottante arrête le service même quand l'interface est fermée.
+ 25. flutter/android/.../MainService.kt : tant qu'un aidant est connecté, la capture démarre dès que la fenêtre
+     d'Android est acceptée, même si une première fenêtre a été refermée.
 
 Le script s'arrête avec une erreur si un motif attendu est absent : une autre version de RustDesk
 demande de vérifier les modifications avant de les appliquer.
@@ -1758,6 +1760,42 @@ def corriger_traductions(racine: pathlib.Path, nom: str) -> None:
                + "</resources>\n")
 
 
+def corriger_image_apres_autorisation(racine: pathlib.Path) -> None:
+    """L'image part vers l'aidant même si la fenêtre de capture a d'abord été refermée sans être acceptée.
+
+    Constaté le 22/12/2026 sur la Tab 60 : la première fenêtre d'Android a été refermée (l'application oubliait alors
+    qu'un aidant attendait), puis l'autorisation donnée avec le bouton orange ne relançait pas la capture : l'aidant
+    restait devant le message « écran pas encore partagé ». Le service retient désormais qu'un aidant est connecté,
+    jusqu'à « stop_capture » (plus aucun aidant), et démarre la capture à chaque nouvelle autorisation."""
+    service = racine / "flutter/android/app/src/main/kotlin/com/carriez/flutter_hbb/MainService.kt"
+    s = lire(service)
+    s = remplacer_exactement(
+        s,
+        "    private var captureRestartPending = false\n",
+        "    private var captureRestartPending = false\n"
+        "    // Assistance CDIP : un aidant est connecte et attend l'image (jusqu'a stop_capture)\n"
+        "    @Volatile private var aidantAttendImage = false\n",
+        "repère de l'aidant connecté (MainService.kt)")
+    s = remplacer_exactement(
+        s,
+        "                        if (!isFileTransfer && !isStart) {\n",
+        "                        if (!isFileTransfer) aidantAttendImage = true\n"
+        "                        if (!isFileTransfer && !isStart) {\n",
+        "aidant accepté (MainService.kt)")
+    s = remplacer_exactement(
+        s,
+        '                Log.d(logTag, "from rust:stop_capture")\n',
+        '                Log.d(logTag, "from rust:stop_capture")\n'
+        "                aidantAttendImage = false\n",
+        "plus d'aidant (MainService.kt)")
+    s = remplacer_exactement(
+        s,
+        "        val restartCapture = wasCapturing || captureRestartPending\n",
+        "        val restartCapture = wasCapturing || captureRestartPending || aidantAttendImage\n",
+        "capture démarrée dès la nouvelle autorisation (MainService.kt)")
+    ecrire(service, s)
+
+
 def remplacer_exactement(texte: str, ancien: str, nouveau: str, etiquette: str) -> str:
     assert texte.count(ancien) == 1, "motif introuvable ou multiple : " + etiquette
     return texte.replace(ancien, nouveau)
@@ -1874,6 +1912,9 @@ def main() -> None:
 
     # 24. bouton Accueil vers l'écran d'accueil de la tablette ; « Arrêter le service » de l'icône flottante toujours actif
     corriger_accueil_et_arret(racine)
+
+    # 25. l'image part dès l'autorisation tant qu'un aidant est connecté
+    corriger_image_apres_autorisation(racine)
 
     print("modifications appliquées : serveur, clé, nom « %s », paquet %s, Android %s minimum" % (nom, paquet, sdk_min))
 
