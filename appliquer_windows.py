@@ -72,6 +72,9 @@ fn cdip_identite() -> String {
 
 DART_IDENTITE = r'''
 // --- Assistance CDIP : coordonnées proposées au premier lancement, envoyées au serveur d'assistance ------------------
+/// Formulaire ouvert : la fenêtre, minuscule en réception seule, est agrandie et ne doit pas être redimensionnée.
+var _cdipFormulaire = false;
+
 Future<bool> _cdipEnvoyer(Map<String, String> qui) async {
   for (var essai = 0; essai < 10; essai++) {
     final id = (await bind.mainGetMyId()).replaceAll(' ', '');
@@ -111,7 +114,15 @@ Future<void> cdipCoordonnees() async {
   final nom = TextEditingController(text: '${lu['nom'] ?? ''}');
   final email = TextEditingController(text: '${lu['email'] ?? ''}');
   var manque = false;
-  gFFI.dialogManager.show((setState, close, context) {
+  void agrandir() {
+    if (_cdipFormulaire) windowManager.setSize(const Size(460, 480));
+  }
+
+  _cdipFormulaire = true;
+  agrandir();
+  // une seconde fois : au démarrage, RustDesk fixe la taille de la fenêtre à peu près au même moment
+  Future.delayed(const Duration(seconds: 1), agrandir);
+  final ferme = gFFI.dialogManager.show((setState, close, context) {
     void valider() {
       if (nom.text.trim().isEmpty || prenom.text.trim().isEmpty) {
         setState(() => manque = true);
@@ -144,6 +155,12 @@ Future<void> cdipCoordonnees() async {
       onCancel: close,
     );
   });
+  try {
+    await ferme;
+  } finally {
+    _cdipFormulaire = false;
+    if (bind.isIncomingOnly()) windowManager.setSize(getIncomingOnlyHomeSize());
+  }
 }
 '''
 
@@ -169,7 +186,11 @@ def corriger_identite(racine: pathlib.Path, hote: str) -> None:
         "      WidgetsBinding.instance.addPostFrameCallback((_) => cdipCoordonnees());\n"
         "    }\n"
         "    _updateTimer = periodic_immediate", "ouverture de la fenêtre (desktop_home_page.dart)")
-    ecrire(page, s + DART_IDENTITE.replace("CDIP_HOTE", hote))
+    s = remplacer_exactement(
+        s, "        windowManager.setSize(getIncomingOnlyHomeSize());\n",
+        "        if (!_cdipFormulaire) windowManager.setSize(getIncomingOnlyHomeSize());\n",
+        "taille de la fenêtre (desktop_home_page.dart)")
+    ecrire(page, s + DART_IDENTITE.replace("CDIP_HOTE", hote.split(":")[0]))
 
 
 def corriger_reception_seule(racine: pathlib.Path) -> None:
