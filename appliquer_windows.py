@@ -47,7 +47,7 @@ fn cdip_identite() -> String {
         sources.iter().map(|(c, v)| lire(c, v)).find(|v| !v.is_empty()).unwrap_or_default()
     };
     let racine = "Software\\CDIP".to_string();
-    let mut noms: Vec<(String, String)> = millesimes
+    let mut noms: Vec<String> = millesimes
         .iter()
         .map(|m| format!("Software\\CDIP\\{}\\Commande Arbre", m))
         .collect();
