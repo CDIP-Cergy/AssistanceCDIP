@@ -13,6 +13,9 @@ Android ne sont pas touchés. L'écran d'accueil et la barre de titre prennent l
 En plus : l'application ne sert qu'à RECEVOIR de l'aide (pas de prise de main sur un autre appareil), et elle propose au
 client ses nom, prénom et adresse e-mail, repris de la base de registre des logiciels CDIP ; il les valide (ou corrige),
 ils sont envoyés au serveur d'assistance (https://<RD_HOST>/identite-pc) pour que l'aide reconnaisse la bonne personne.
+
+La personne qui aide peut aussi échanger des fichiers pendant la prise en main acceptée. APP_VERSION (facultatif) : numéro
+affiché en bas à droite de la fenêtre.
 """
 import os
 import pathlib
@@ -323,12 +326,15 @@ class _CdipAccueilState extends State<CdipAccueil> {
                 ]),
               ),
             ),
-            InkWell(
-              onTap: () => launchUrl(Uri.parse('https://rustdesk.com')),
-              child: Padding(
-                padding: const EdgeInsets.all(8),
-                child: _texte('Utilise la technologie RustDesk', taille: 11, couleur: const Color(0xFF7B8193)),
-              ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+                InkWell(
+                  onTap: () => launchUrl(Uri.parse('https://rustdesk.com')),
+                  child: _texte('Utilise la technologie RustDesk', taille: 11, couleur: const Color(0xFF7B8193)),
+                ),
+                _texte('Version CDIP_VERSION', taille: 11, couleur: const Color(0xFF7B8193)),
+              ]),
             ),
           ]),
         ),
@@ -352,7 +358,7 @@ def corriger_identite(racine: pathlib.Path, hote: str) -> None:
     ecrire(ffi, s)
 
 
-def corriger_ecran(racine: pathlib.Path, hote: str) -> None:
+def corriger_ecran(racine: pathlib.Path, hote: str, version: str) -> None:
     """En réception seule sous Windows, l'écran d'accueil de RustDesk est remplacé par celui du CDIP."""
     page = racine / "flutter/lib/desktop/pages/desktop_home_page.dart"
     s = lire(page)
@@ -363,7 +369,7 @@ def corriger_ecran(racine: pathlib.Path, hote: str) -> None:
         "      return _buildBlock(child: CdipAccueil(erreur: systemError));\n"
         "    }\n"
         "    return _buildBlock(\n", "écran d'accueil (desktop_home_page.dart)")
-    ecrire(page, s + "\n" + DART_IDENTITE.replace("CDIP_HOTE", hote.split(":")[0]))
+    ecrire(page, s + "\n" + DART_IDENTITE.replace("CDIP_HOTE", hote.split(":")[0]).replace("CDIP_VERSION", version))
 
     # barre de titre : logo CDIP et nom de l'application
     onglets = racine / "flutter/lib/desktop/pages/desktop_tab_page.dart"
@@ -385,6 +391,27 @@ def corriger_ecran(racine: pathlib.Path, hote: str) -> None:
                    '                              style: const TextStyle(fontSize: 13),\n                            )', s)
     assert n == 1, "nom de la barre de titre introuvable (tabbar_widget.dart)"
     ecrire(barre, s)
+
+
+def corriger_fichiers(racine: pathlib.Path, version: str) -> None:
+    """Fichiers échangés par la connexion de prise en main, déjà acceptée : pas de seconde demande à l'écran du client.
+
+    Seulement pour une prise en main autorisée, et tant que la permission « fichiers » n'est pas retirée par la personne
+    devant le PC. La version est annoncée à l'aide, qui sait ainsi si l'échange de fichiers est possible.
+    """
+    connexion = racine / "src/server/connection.rs"
+    s = lire(connexion)
+    s = remplacer_exactement(
+        s, "                    let mut handle_fa = self.file_transfer.is_some();\n",
+        "                    let mut handle_fa = self.file_transfer.is_some()\n"
+        "                        || (cfg!(windows) && self.file && self.is_authed_remote_conn());\n",
+        "fichiers pendant la prise en main (connection.rs)")
+    s = remplacer_exactement(
+        s, "            platform_additions.insert(\"support_view_camera\".into(), json!(true));\n",
+        "            platform_additions.insert(\"support_view_camera\".into(), json!(true));\n"
+        "            platform_additions.insert(\"cdip_version\".into(), json!(\"%s\"));\n" % version,
+        "version annoncée (connection.rs)")
+    ecrire(connexion, s)
 
 
 def corriger_proprietes(racine: pathlib.Path, nom: str) -> None:
@@ -423,6 +450,8 @@ def main() -> None:
     assert re.fullmatch(r"[A-Za-z0-9.-]+(:[0-9]{1,5})?", hote), "RD_HOST invalide"
     assert re.fullmatch(r"[A-Za-z0-9+/]{43}=", cle), "RD_KEY invalide (clé ed25519 en base64, 44 caractères)"
     assert re.fullmatch(r"[A-Za-z0-9 ]{3,30}", nom), "APP_LABEL invalide"
+    version = os.environ.get("APP_VERSION", "essai").strip()
+    assert re.fullmatch(r"[A-Za-z0-9.]{1,12}", version), "APP_VERSION invalide"
 
     config = racine / "libs/hbb_common/src/config.rs"
     s = lire(config)
@@ -439,7 +468,8 @@ def main() -> None:
     corriger_sans_mot_de_passe(racine)
     corriger_reception_seule(racine)
     corriger_identite(racine, hote)
-    corriger_ecran(racine, hote)
+    corriger_ecran(racine, hote, version)
+    corriger_fichiers(racine, version)
     corriger_proprietes(racine, nom)
 
     from PIL import Image
