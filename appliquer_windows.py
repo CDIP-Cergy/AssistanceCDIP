@@ -7,7 +7,8 @@ Assistance CDIP pour Windows : modifications appliquées aux sources de RustDesk
     RD_HOST=<hote> RD_KEY=<cle publique> python appliquer_windows.py [dossier-des-sources]
 
 Ne reprend de appliquer.py (Android) que ce qui vaut aussi pour un ordinateur : serveur, clé publique, nom, curseur
-distant, et aucune demande de mot de passe (la personne devant le PC accepte la demande par un clic). Les écrans
+distant, aucune demande de mot de passe (la personne devant le PC accepte la demande par un clic), réception seule et
+demande autorisée par le serveur d'assistance avant toute fenêtre (support seulement sur un PC). Les écrans
 Android ne sont pas touchés. L'écran d'accueil et la barre de titre prennent les couleurs du CDIP. L'icône devient le logo CDIP (Pillow requis).
 
 En plus : l'application ne sert qu'à RECEVOIR de l'aide (pas de prise de main sur un autre appareil), et elle propose au
@@ -25,7 +26,8 @@ import pathlib
 import re
 import sys
 
-from appliquer import corriger_curseur, corriger_sans_mot_de_passe, ecrire, lire, remplacer_exactement
+from appliquer import (corriger_autorisation, corriger_curseur, corriger_reception_seule,
+                       corriger_sans_mot_de_passe, ecrire, lire, remplacer_exactement)
 
 
 # lecture de la base de registre, appelée depuis l'interface par main_get_common_sync("cdip-identite")
@@ -480,17 +482,6 @@ def corriger_proprietes(racine: pathlib.Path, nom: str) -> None:
         ecrire(fichier, s)
 
 
-def corriger_reception_seule(racine: pathlib.Path) -> None:
-    config = racine / "libs/hbb_common/src/config.rs"
-    s = lire(config)
-    s = remplacer_exactement(
-        s, "    pub static ref HARD_SETTINGS: RwLock<HashMap<String, String>> = Default::default();\n",
-        "    pub static ref HARD_SETTINGS: RwLock<HashMap<String, String>> = RwLock::new(HashMap::from([\n"
-        "        (\"conn-type\".to_string(), \"incoming\".to_string()),\n"
-        "    ]));\n", "réception seule (config.rs)")
-    ecrire(config, s)
-
-
 def main() -> None:
     racine = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else ".")
     hote = os.environ["RD_HOST"].strip()
@@ -516,6 +507,7 @@ def main() -> None:
     corriger_curseur(racine)
     corriger_sans_mot_de_passe(racine)
     corriger_reception_seule(racine)
+    corriger_autorisation(racine, hote)
     corriger_identite(racine, hote)
     corriger_ecran(racine, hote, version)
     corriger_fichiers(racine, version)
@@ -533,7 +525,7 @@ def main() -> None:
     # logo de l'écran d'accueil et de la barre de titre
     logo.resize((600, round(600 * logo.height / logo.width)), Image.LANCZOS).save(racine / "flutter/assets/cdip_logo.png")
 
-    print("modifications Windows appliquées : serveur, clé, nom « %s », acceptation par clic, icônes" % nom)
+    print("modifications Windows appliquées : serveur, clé, nom « %s », acceptation par clic, autorisation, icônes" % nom)
 
 
 if __name__ == "__main__":

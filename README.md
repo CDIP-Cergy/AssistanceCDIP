@@ -37,6 +37,11 @@ Le script [`appliquer.py`](appliquer.py) modifie les endroits suivants, et rien 
 | `flutter/android/app/src/main/kotlin/com/carriez/flutter_hbb/MainService.kt` | à chaque demande de prise de contrôle, l'application passe d'elle-même au premier plan, en plein écran (fenêtre « Acceptez-vous ? » visible sans toucher la petite notification) |
 | `flutter/android/app/src/main/kotlin/com/carriez/flutter_hbb/common.kt` | quand une autorisation est demandée dans les réglages d'Android (affichage par-dessus les autres applications, saisie à distance), l'application surveille l'autorisation et revient d'elle-même au premier plan dès qu'elle est accordée, sans que la personne touche « Retour » plusieurs fois |
 | `src/lang/fr.rs`, `en.rs`, `de.rs`, `flutter/android/app/src/main/res/values*/strings.xml`, `AndroidManifest.xml`, et les écrans ci-dessus | application en français, en anglais et en allemand : les textes ajoutés passent par `translate()` (clés `cdip_…`), langue du système ou choix dans « Paramètres », anglais pour toute autre langue ; description et libellé du service de saisie traduits dans les réglages d'accessibilité d'Android |
+| `src/server/connection.rs`, `src/server/connection/cdip_autorisation.rs` | une demande de prise de contrôle doit être autorisée par le serveur d'assistance : il est interrogé avant toute fenêtre et donne le nom et l'identifiant affichés (sans image) ; sans son accord, ou s'il est injoignable, la demande est refusée |
+| `libs/hbb_common/src/config.rs` (suite) | ni accès direct par adresse IP ni découverte sur le réseau local ; application en réception seule (aucune prise de main sur un autre appareil) |
+
+Pour le client Windows, [`appliquer_windows.py`](appliquer_windows.py) reprend le serveur, la clé, le nom, l'acceptation
+par clic, la réception seule et l'autorisation par le serveur d'assistance (support seulement).
 
 Le script [`icones.py`](icones.py) remplace les icônes de l'application (icône classique, ronde, adaptative et
 icône de notification, cinq densités) par le logo `icone/logo-cdip.png` ; avec `--play <dossier>`, il produit aussi

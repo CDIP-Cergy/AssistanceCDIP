@@ -44,7 +44,8 @@ Ce que le script modifie (rien d'autre) :
  14. flutter/lib/mobile/pages/server_page.dart : plus de fenêtre d'avertissement anti-escroquerie au démarrage du service
      (bouton « Démarrer le service » et ligne « Capture de l'écran ») : le service démarre directement.
  15. libs/hbb_common/src/config.rs : plus de mot de passe ; la personne devant la tablette accepte la demande de
-     connexion (mode d'acceptation par clic imposé, aucun mot de passe affiché ni demandé).
+     connexion (mode d'acceptation par clic imposé, aucun mot de passe affiché ni demandé). Ni accès direct par adresse
+     IP ni découverte sur le réseau local.
  16. flutter/lib/mobile/pages/home_page.dart et server_page.dart : interface à gros boutons, bouton « Accueil » en haut
      à droite (le coin gauche est pris par le bouton d'accueil flottant de Facilotab), textes agrandis, état et identifiant en grand, deux autorisations en évidence.
  17. flutter/lib/models/server_model.dart : arrêt automatique du partage d'écran 3 minutes après la fin d'une prise de
@@ -73,6 +74,11 @@ Ce que le script modifie (rien d'autre) :
      « Arrêter le service » de l'icône flottante arrête le service même quand l'interface est fermée.
  25. flutter/android/.../MainService.kt : tant qu'un aidant est connecté, la capture démarre dès que la fenêtre
      d'Android est acceptée, même si une première fenêtre a été refermée.
+ 26. src/server/connection.rs et src/server/connection/cdip_autorisation.rs : une demande de prise de contrôle doit
+     être autorisée par le serveur d'assistance (https://<RD_HOST>/autorisation-assistance) ; il est interrogé avant
+     toute fenêtre et donne le nom et l'identifiant affichés. Sans son accord, ou s'il est injoignable, la demande est
+     refusée.
+ 27. libs/hbb_common/src/config.rs : application en réception seule (aucune prise de main sur un autre appareil).
 
 Le script s'arrête avec une erreur si un motif attendu est absent : une autre version de RustDesk
 demande de vérifier les modifications avant de les appliquer.
@@ -532,7 +538,9 @@ def corriger_sans_mot_de_passe(racine: pathlib.Path) -> None:
 
     Le mode d'acceptation « approve-mode » vaut « click » et ne peut plus être changé : aucun mot de passe n'est
     demandé ni affiché, et un mot de passe saisi par un tiers n'ouvre rien. Dans la table des réglages imposés
-    (OVERWRITE_SETTINGS), qui l'emporte sur les valeurs par défaut et sur le fichier de configuration de l'utilisateur."""
+    (OVERWRITE_SETTINGS), qui l'emporte sur les valeurs par défaut et sur le fichier de configuration de l'utilisateur.
+
+    Dans la même table : pas d'accès direct par adresse IP ni de réponse à la découverte sur le réseau local."""
     config = racine / "libs/hbb_common/src/config.rs"
     s = lire(config)
     assert '"approve-mode"' not in s, "mode d'acceptation déjà modifié dans config.rs"
@@ -541,6 +549,8 @@ def corriger_sans_mot_de_passe(racine: pathlib.Path) -> None:
         "    pub static ref OVERWRITE_SETTINGS: RwLock<HashMap<String, String>> = Default::default();\n",
         "    pub static ref OVERWRITE_SETTINGS: RwLock<HashMap<String, String>> = RwLock::new(HashMap::from([\n"
         "        (\"approve-mode\".to_string(), \"click\".to_string()),\n"
+        "        (\"direct-server\".to_string(), \"N\".to_string()),\n"
+        "        (\"enable-lan-discovery\".to_string(), \"N\".to_string()),\n"
         "    ]));\n",
         "mode d'acceptation par clic (config.rs)")
     ecrire(config, s)
@@ -1801,6 +1811,205 @@ def remplacer_exactement(texte: str, ancien: str, nouveau: str, etiquette: str) 
     return texte.replace(ancien, nouveau)
 
 
+RUST_AUTORISATION = r'''// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (C) 2026 CDIP
+//! Assistance CDIP : la demande de prise de contrôle doit être autorisée par le serveur d'assistance.
+
+use hbb_common::{config::Config, log, serde_json, tokio};
+use std::time::{Duration, Instant};
+
+const URL: &str = "https://CDIP_HOTE/autorisation-assistance";
+// délai de tout l'échange, création du client comprise
+const DELAI: Duration = Duration::from_secs(8);
+// durée de validité maximale retenue, en secondes
+const VALIDITE_MAX: u64 = 4 * 3600;
+// motifs rendus à l'appelant
+const REFUS: &str = "cdip_refused";
+const INDISPONIBLE: &str = "cdip_unavailable";
+
+/// Autorisation accordée par le serveur : ce qui s'affiche à l'écran vient de lui.
+pub(super) struct Autorisation {
+    pub(super) jeton: String,
+    pub(super) nom: String,
+    pub(super) identifiant: String,
+    pub(super) fin: Instant,
+}
+
+/// Fait vérifier par le serveur le jeton présenté par l'appelant. L'erreur est le motif à lui rendre.
+pub(super) async fn verifier(hwid: &[u8]) -> Result<Autorisation, &'static str> {
+    if hwid.len() != 43
+        || !hwid
+            .iter()
+            .all(|c| c.is_ascii_alphanumeric() || *c == b'-' || *c == b'_')
+    {
+        return Err(REFUS);
+    }
+    let jeton = std::str::from_utf8(hwid).map_err(|_| REFUS)?;
+    match tokio::time::timeout(DELAI, interroger(jeton)).await {
+        Ok(resultat) => resultat,
+        Err(_) => {
+            log::warn!("autorisation d'assistance : délai dépassé");
+            Err(INDISPONIBLE)
+        }
+    }
+}
+
+async fn interroger(jeton: &str) -> Result<Autorisation, &'static str> {
+    // client à certificat strict : jamais de repli sur un certificat non vérifié
+    let client = crate::hbbs_http::create_http_client_async_with_url_strict(URL)
+        .await
+        .map_err(|_| INDISPONIBLE)?;
+    let reponse = client
+        .post(URL)
+        .header("Content-Type", "application/x-www-form-urlencoded")
+        .body(format!("id={}&jeton={}", Config::get_id(), jeton))
+        .send()
+        .await
+        .map_err(|e| {
+            log::warn!("autorisation d'assistance : serveur injoignable : {}", e);
+            INDISPONIBLE
+        })?;
+    match reponse.status().as_u16() {
+        200 => {}
+        400 | 403 => return Err(REFUS),
+        code => {
+            log::warn!("autorisation d'assistance : réponse {}", code);
+            return Err(INDISPONIBLE);
+        }
+    }
+    let corps = reponse.text().await.map_err(|_| INDISPONIBLE)?;
+    let v: serde_json::Value = serde_json::from_str(&corps).map_err(|_| INDISPONIBLE)?;
+    let (Some(true), Some(nom), Some(role), Some(identifiant), Some(reste)) = (
+        v["ok"].as_bool(),
+        v["nom"].as_str(),
+        v["role"].as_str(),
+        v["identifiant"].as_str(),
+        v["reste"].as_u64(),
+    ) else {
+        return Err(INDISPONIBLE);
+    };
+    if reste == 0 {
+        return Err(INDISPONIBLE);
+    }
+    // un ordinateur n'est pris en main que par le support
+    if cfg!(windows) && role != "support" {
+        return Err(REFUS);
+    }
+    Ok(Autorisation {
+        jeton: jeton.to_owned(),
+        nom: nom.to_owned(),
+        identifiant: identifiant.to_owned(),
+        fin: Instant::now() + Duration::from_secs(reste.min(VALIDITE_MAX)),
+    })
+}
+'''
+
+
+def corriger_autorisation(racine: pathlib.Path, hote: str) -> None:
+    """Une demande de prise de contrôle n'est présentée à la personne que si le serveur d'assistance l'autorise.
+
+    La demande porte un jeton (champ « hwid » de LoginRequest). Il est vérifié par un POST HTTPS auprès du serveur
+    d'assistance (celui de RD_HOST, injecté ici) avant toute fenêtre ; sans réponse positive, la demande est refusée.
+    Le nom et l'identifiant affichés sont ceux que le serveur rend, sans image. Le même contrôle est refait au moment
+    d'accorder l'accès. Valable pour Android et Windows (Windows : support seulement)."""
+    nom_hote = hote.split(":")[0]
+    assert re.fullmatch(r"[A-Za-z0-9.-]+", nom_hote), "hôte invalide pour l'autorisation"
+
+    module = racine / "src/server/connection/cdip_autorisation.rs"
+    assert not module.exists(), "autorisation déjà appliquée (cdip_autorisation.rs)"
+    ecrire(module, RUST_AUTORISATION.replace("CDIP_HOTE", nom_hote))
+
+    connexion = racine / "src/server/connection.rs"
+    s = lire(connexion)
+    for ancien, nouveau, etiquette in (
+        ("mod trusted_devices;\n",
+         "mod cdip_autorisation;\n"
+         "mod trusted_devices;\n",
+         "module"),
+        ("    trusted_device: Option<crate::trusted_devices::host::Attempt>,\n",
+         "    trusted_device: Option<crate::trusted_devices::host::Attempt>,\n"
+         "    cdip: Option<cdip_autorisation::Autorisation>,\n",
+         "champ"),
+        ("            trusted_device: None,\n",
+         "            trusted_device: None,\n"
+         "            cdip: None,\n",
+         "initialisation"),
+        ("        if let Some(message::Union::LoginRequest(lr)) = msg.union {\n",
+         "        if let Some(message::Union::LoginRequest(mut lr)) = msg.union {\n",
+         "demande de connexion"),
+        ("            if !crate::common::is_direct_ip_access(&lr.username) && lr.username != Config::get_id()\n"
+         "            {\n"
+         "                self.send_login_error(crate::client::LOGIN_MSG_OFFLINE)\n"
+         "                    .await;\n"
+         "                return false;\n"
+         "            }\n",
+         "            if !crate::common::is_direct_ip_access(&lr.username) && lr.username != Config::get_id()\n"
+         "            {\n"
+         "                self.send_login_error(crate::client::LOGIN_MSG_OFFLINE)\n"
+         "                    .await;\n"
+         "                return false;\n"
+         "            }\n"
+         "\n"
+         "            // Assistance CDIP : demande autorisée par le serveur, avant toute fenêtre.\n"
+         "            // Même jeton encore valide sur cette connexion : pas de second appel.\n"
+         "            if !self.cdip.as_ref().map_or(false, |a| {\n"
+         "                a.fin > std::time::Instant::now() && a.jeton.as_bytes() == &lr.hwid[..]\n"
+         "            }) {\n"
+         "                self.cdip = None;\n"
+         "                match cdip_autorisation::verifier(&lr.hwid).await {\n"
+         "                    Ok(a) => self.cdip = Some(a),\n"
+         "                    Err(motif) => {\n"
+         "                        self.send_login_error(motif).await;\n"
+         "                        sleep(1.).await;\n"
+         "                        return false;\n"
+         "                    }\n"
+         "                }\n"
+         "            }\n"
+         "            // nom, identifiant et image : ceux du serveur, jamais ceux de l'appelant\n"
+         "            if let Some(a) = self.cdip.as_ref() {\n"
+         "                lr.my_name = a.nom.clone();\n"
+         "                lr.my_id = a.identifiant.clone();\n"
+         "            }\n"
+         "            self.lr.my_name = lr.my_name.clone();\n"
+         "            self.lr.my_id = lr.my_id.clone();\n"
+         "            self.lr.avatar.clear();\n"
+         "            self.lr.hwid = Default::default();\n",
+         "vérification avant la fenêtre"),
+        ("    async fn send_logon_response_and_keep_alive(&mut self) -> bool {\n"
+         "        if self.authorized {\n"
+         "            return true;\n"
+         "        }\n",
+         "    async fn send_logon_response_and_keep_alive(&mut self) -> bool {\n"
+         "        if self.authorized {\n"
+         "            return true;\n"
+         "        }\n"
+         "        // Assistance CDIP : aucun accès sans autorisation en cours de validité, quel que soit le chemin\n"
+         "        if !self\n"
+         "            .cdip\n"
+         "            .as_ref()\n"
+         "            .map_or(false, |a| a.fin > std::time::Instant::now())\n"
+         "        {\n"
+         "            self.send_login_error(\"cdip_refused\").await;\n"
+         "            return false;\n"
+         "        }\n",
+         "verrou avant l'accès"),
+    ):
+        s = remplacer_exactement(s, ancien, nouveau, "autorisation, %s (connection.rs)" % etiquette)
+    ecrire(connexion, s)
+
+
+def corriger_reception_seule(racine: pathlib.Path) -> None:
+    """L'application ne sert qu'à recevoir de l'aide : aucune prise de main sur un autre appareil."""
+    config = racine / "libs/hbb_common/src/config.rs"
+    s = lire(config)
+    s = remplacer_exactement(
+        s, "    pub static ref HARD_SETTINGS: RwLock<HashMap<String, String>> = Default::default();\n",
+        "    pub static ref HARD_SETTINGS: RwLock<HashMap<String, String>> = RwLock::new(HashMap::from([\n"
+        "        (\"conn-type\".to_string(), \"incoming\".to_string()),\n"
+        "    ]));\n", "réception seule (config.rs)")
+    ecrire(config, s)
+
+
 def main() -> None:
     racine = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else ".")
     hote = os.environ["RD_HOST"].strip()
@@ -1915,6 +2124,12 @@ def main() -> None:
 
     # 25. l'image part dès l'autorisation tant qu'un aidant est connecté
     corriger_image_apres_autorisation(racine)
+
+    # 26. demande de prise de contrôle autorisée par le serveur d'assistance avant toute fenêtre
+    corriger_autorisation(racine, hote)
+
+    # 27. application en réception seule
+    corriger_reception_seule(racine)
 
     print("modifications appliquées : serveur, clé, nom « %s », paquet %s, Android %s minimum" % (nom, paquet, sdk_min))
 
