@@ -2022,7 +2022,8 @@ def corriger_image_doublee(racine: pathlib.Path) -> None:
     millisecondes, et il gardait l'échelle de la pleine taille. Même risque quand la tablette est tournée.
     Désormais, si la taille change, le service attend, surface retirée, qu'Android annonce la nouvelle taille de l'écran
     virtuel : il l'annonce pendant qu'il traite l'extinction, juste avant d'arrêter l'ancienne recopie, d'où 50 ms de
-    marge. L'attente est plafonnée à une seconde. Une rotation survenue pendant l'attente patiente à son tour
+    marge (y compris quand la nouvelle taille est annoncée dès la première lecture : vu le 25/12/2026 avec la version
+    2040). L'attente est plafonnée à une seconde. Une rotation survenue pendant l'attente patiente à son tour
     (updateScreenInfo synchronisé) : sinon l'image partirait avec les dimensions de l'ancienne orientation."""
     service = racine / "flutter/android/app/src/main/kotlin/com/carriez/flutter_hbb/MainService.kt"
     s = lire(service)
@@ -2030,8 +2031,7 @@ def corriger_image_doublee(racine: pathlib.Path) -> None:
         s,
         "                existingDisplay.resize(SCREEN_INFO.width, SCREEN_INFO.height, SCREEN_INFO.dpi)\n"
         "                existingDisplay.setSurface(s)\n",
-        "                existingDisplay.resize(SCREEN_INFO.width, SCREEN_INFO.height, SCREEN_INFO.dpi)\n"
-        "                attendreNouvelleTaille(existingDisplay, SCREEN_INFO.width, SCREEN_INFO.height)\n"
+        "                changerTailleEcran(existingDisplay, SCREEN_INFO.width, SCREEN_INFO.height, SCREEN_INFO.dpi)\n"
         "                existingDisplay.setSurface(s)\n",
         "attente avant de rebrancher l'image (MainService.kt)")
     s = remplacer_exactement(
@@ -2039,27 +2039,30 @@ def corriger_image_doublee(racine: pathlib.Path) -> None:
         "    private fun handleVirtualDisplayFailure(): Boolean {\n",
         "    // Assistance CDIP : l'ecran virtuel est ici sans surface, donc eteint (stopCapture). Android annonce la nouvelle\n"
         "    // taille pendant qu'il traite cette extinction, juste avant d'arreter l'ancienne recopie : l'attendre, avec\n"
-        "    // 50 ms de marge, fait repartir la recopie a la bonne echelle. Sans changement de taille, retour immediat.\n"
+        "    // 50 ms de marge, fait repartir la recopie a la bonne echelle. La taille est comparee avant resize : Android\n"
+        "    // l'annonce parfois si vite que la premiere lecture la donne deja, et la marge reste necessaire.\n"
         "    @Suppress(\"DEPRECATION\")\n"
-        "    private fun attendreNouvelleTaille(ecran: VirtualDisplay, largeur: Int, hauteur: Int) {\n"
+        "    private fun changerTailleEcran(ecran: VirtualDisplay, largeur: Int, hauteur: Int, dpi: Int) {\n"
         "        val taille = android.graphics.Point()\n"
+        "        ecran.display.getRealSize(taille)\n"
+        "        val change = taille.x != largeur || taille.y != hauteur\n"
+        "        ecran.resize(largeur, hauteur, dpi)\n"
+        "        if (!change) {\n"
+        "            return\n"
+        "        }\n"
         "        val debut = android.os.SystemClock.uptimeMillis()\n"
-        "        var attendu = false\n"
         "        while (true) {\n"
         "            ecran.display.getRealSize(taille)\n"
         "            val duree = android.os.SystemClock.uptimeMillis() - debut\n"
         "            if (taille.x == largeur && taille.y == hauteur) {\n"
-        "                if (attendu) {\n"
-        "                    Log.d(logTag, \"ecran virtuel en ${largeur}x$hauteur apres $duree ms\")\n"
-        "                    android.os.SystemClock.sleep(50)\n"
-        "                }\n"
+        "                Log.d(logTag, \"ecran virtuel en ${largeur}x$hauteur apres $duree ms\")\n"
+        "                android.os.SystemClock.sleep(50)\n"
         "                return\n"
         "            }\n"
         "            if (duree >= 1000) {\n"
         "                Log.w(logTag, \"ecran virtuel reste en ${taille.x}x${taille.y}, ${largeur}x$hauteur attendu\")\n"
         "                return\n"
         "            }\n"
-        "            attendu = true\n"
         "            android.os.SystemClock.sleep(10)\n"
         "        }\n"
         "    }\n"
