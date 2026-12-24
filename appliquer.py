@@ -2021,7 +2021,9 @@ def corriger_image_doublee(racine: pathlib.Path) -> None:
     recopie que s'il voit cet écran virtuel éteint, puis rallumé ; or l'arrêt et la reprise se suivaient en quelques
     millisecondes, et il gardait l'échelle de la pleine taille. Même risque quand la tablette est tournée.
     Désormais, si la taille change, le service attend, surface retirée, qu'Android annonce la nouvelle taille de l'écran
-    virtuel : il la publie après avoir arrêté l'ancienne recopie. L'attente est courte et plafonnée à une seconde."""
+    virtuel : il l'annonce pendant qu'il traite l'extinction, juste avant d'arrêter l'ancienne recopie, d'où 50 ms de
+    marge. L'attente est plafonnée à une seconde. Une rotation survenue pendant l'attente patiente à son tour
+    (updateScreenInfo synchronisé) : sinon l'image partirait avec les dimensions de l'ancienne orientation."""
     service = racine / "flutter/android/app/src/main/kotlin/com/carriez/flutter_hbb/MainService.kt"
     s = lire(service)
     s = remplacer_exactement(
@@ -2035,30 +2037,42 @@ def corriger_image_doublee(racine: pathlib.Path) -> None:
     s = remplacer_exactement(
         s,
         "    private fun handleVirtualDisplayFailure(): Boolean {\n",
-        "    // Assistance CDIP : l'ecran virtuel est ici sans surface, donc eteint (stopCapture). Android arrete l'ancienne\n"
-        "    // recopie, puis publie la nouvelle taille : l'attendre garantit que la recopie repartira a la bonne echelle.\n"
-        "    // Sans changement de taille, retour immediat.\n"
+        "    // Assistance CDIP : l'ecran virtuel est ici sans surface, donc eteint (stopCapture). Android annonce la nouvelle\n"
+        "    // taille pendant qu'il traite cette extinction, juste avant d'arreter l'ancienne recopie : l'attendre, avec\n"
+        "    // 50 ms de marge, fait repartir la recopie a la bonne echelle. Sans changement de taille, retour immediat.\n"
         "    @Suppress(\"DEPRECATION\")\n"
         "    private fun attendreNouvelleTaille(ecran: VirtualDisplay, largeur: Int, hauteur: Int) {\n"
         "        val taille = android.graphics.Point()\n"
         "        val debut = android.os.SystemClock.uptimeMillis()\n"
+        "        var attendu = false\n"
         "        while (true) {\n"
         "            ecran.display.getRealSize(taille)\n"
         "            val duree = android.os.SystemClock.uptimeMillis() - debut\n"
         "            if (taille.x == largeur && taille.y == hauteur) {\n"
-        "                if (duree > 0) Log.d(logTag, \"ecran virtuel en ${largeur}x$hauteur apres $duree ms\")\n"
+        "                if (attendu) {\n"
+        "                    Log.d(logTag, \"ecran virtuel en ${largeur}x$hauteur apres $duree ms\")\n"
+        "                    android.os.SystemClock.sleep(50)\n"
+        "                }\n"
         "                return\n"
         "            }\n"
         "            if (duree >= 1000) {\n"
         "                Log.w(logTag, \"ecran virtuel reste en ${taille.x}x${taille.y}, ${largeur}x$hauteur attendu\")\n"
         "                return\n"
         "            }\n"
+        "            attendu = true\n"
         "            android.os.SystemClock.sleep(10)\n"
         "        }\n"
         "    }\n"
         "\n"
         "    private fun handleVirtualDisplayFailure(): Boolean {\n",
         "attente de la nouvelle taille (MainService.kt)")
+    s = remplacer_exactement(
+        s,
+        "    private fun updateScreenInfo(orientation: Int) {\n",
+        "    // Assistance CDIP : une rotation attend la fin d'un demarrage de capture en cours\n"
+        "    @Synchronized\n"
+        "    private fun updateScreenInfo(orientation: Int) {\n",
+        "rotation pendant un démarrage (MainService.kt)")
     ecrire(service, s)
 
 
