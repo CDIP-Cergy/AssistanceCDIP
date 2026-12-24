@@ -39,6 +39,7 @@ Le script [`appliquer.py`](appliquer.py) modifie les endroits suivants, et rien 
 | `src/lang/fr.rs`, `en.rs`, `de.rs`, `flutter/android/app/src/main/res/values*/strings.xml`, `AndroidManifest.xml`, et les écrans ci-dessus | application en français, en anglais et en allemand : les textes ajoutés passent par `translate()` (clés `cdip_…`), langue du système ou choix dans « Paramètres », anglais pour toute autre langue ; description et libellé du service de saisie traduits dans les réglages d'accessibilité d'Android |
 | `src/server/connection.rs`, `src/server/connection/cdip_autorisation.rs` | une demande de prise de contrôle doit être autorisée par le serveur d'assistance : il est interrogé avant toute fenêtre et donne le nom et l'identifiant affichés (sans image) ; sans son accord, ou s'il est injoignable, la demande est refusée |
 | `libs/hbb_common/src/config.rs` (suite) | ni accès direct par adresse IP ni découverte sur le réseau local ; application en réception seule (aucune prise de main sur un autre appareil) |
+| `flutter/android/app/src/main/kotlin/com/carriez/flutter_hbb/MainService.kt` (suite) | image entière dès la première prise de contrôle sous Android 14 et plus : quand la taille de l'image change, la recopie d'écran n'est relancée qu'une fois l'ancienne arrêtée par Android |
 
 Pour le client Windows, [`appliquer_windows.py`](appliquer_windows.py) reprend le serveur, la clé, le nom, l'acceptation
 par clic, la réception seule et l'autorisation par le serveur d'assistance (support seulement).

@@ -79,6 +79,8 @@ Ce que le script modifie (rien d'autre) :
      toute fenêtre et donne le nom et l'identifiant affichés. Sans son accord, ou s'il est injoignable, la demande est
      refusée.
  27. libs/hbb_common/src/config.rs : application en réception seule (aucune prise de main sur un autre appareil).
+ 28. flutter/android/.../MainService.kt : image entière dès la première prise de contrôle (Android 14 et plus) : quand la
+     taille de l'image change, la recopie d'écran n'est relancée qu'une fois l'ancienne réellement arrêtée par Android.
 
 Le script s'arrête avec une erreur si un motif attendu est absent : une autre version de RustDesk
 demande de vérifier les modifications avant de les appliquer.
@@ -2010,6 +2012,56 @@ def corriger_reception_seule(racine: pathlib.Path) -> None:
     ecrire(config, s)
 
 
+def corriger_image_doublee(racine: pathlib.Path) -> None:
+    """Image entière dès la première prise de contrôle, sous Android 14 et plus.
+
+    Constaté le 24/12/2026 sur la Tab 60 : à la première prise de contrôle après l'ouverture de l'application, l'aidant
+    ne voyait que le quart haut gauche de l'écran, agrandi. La capture démarre en pleine taille (1280 x 800), puis
+    redémarre aussitôt en demi-taille (640 x 400) sur le même écran virtuel. Android ne recalcule l'échelle de la
+    recopie que s'il voit cet écran virtuel éteint, puis rallumé ; or l'arrêt et la reprise se suivaient en quelques
+    millisecondes, et il gardait l'échelle de la pleine taille. Même risque quand la tablette est tournée.
+    Désormais, si la taille change, le service attend, surface retirée, qu'Android annonce la nouvelle taille de l'écran
+    virtuel : il la publie après avoir arrêté l'ancienne recopie. L'attente est courte et plafonnée à une seconde."""
+    service = racine / "flutter/android/app/src/main/kotlin/com/carriez/flutter_hbb/MainService.kt"
+    s = lire(service)
+    s = remplacer_exactement(
+        s,
+        "                existingDisplay.resize(SCREEN_INFO.width, SCREEN_INFO.height, SCREEN_INFO.dpi)\n"
+        "                existingDisplay.setSurface(s)\n",
+        "                existingDisplay.resize(SCREEN_INFO.width, SCREEN_INFO.height, SCREEN_INFO.dpi)\n"
+        "                attendreNouvelleTaille(existingDisplay, SCREEN_INFO.width, SCREEN_INFO.height)\n"
+        "                existingDisplay.setSurface(s)\n",
+        "attente avant de rebrancher l'image (MainService.kt)")
+    s = remplacer_exactement(
+        s,
+        "    private fun handleVirtualDisplayFailure(): Boolean {\n",
+        "    // Assistance CDIP : l'ecran virtuel est ici sans surface, donc eteint (stopCapture). Android arrete l'ancienne\n"
+        "    // recopie, puis publie la nouvelle taille : l'attendre garantit que la recopie repartira a la bonne echelle.\n"
+        "    // Sans changement de taille, retour immediat.\n"
+        "    @Suppress(\"DEPRECATION\")\n"
+        "    private fun attendreNouvelleTaille(ecran: VirtualDisplay, largeur: Int, hauteur: Int) {\n"
+        "        val taille = android.graphics.Point()\n"
+        "        val debut = android.os.SystemClock.uptimeMillis()\n"
+        "        while (true) {\n"
+        "            ecran.display.getRealSize(taille)\n"
+        "            val duree = android.os.SystemClock.uptimeMillis() - debut\n"
+        "            if (taille.x == largeur && taille.y == hauteur) {\n"
+        "                if (duree > 0) Log.d(logTag, \"ecran virtuel en ${largeur}x$hauteur apres $duree ms\")\n"
+        "                return\n"
+        "            }\n"
+        "            if (duree >= 1000) {\n"
+        "                Log.w(logTag, \"ecran virtuel reste en ${taille.x}x${taille.y}, ${largeur}x$hauteur attendu\")\n"
+        "                return\n"
+        "            }\n"
+        "            android.os.SystemClock.sleep(10)\n"
+        "        }\n"
+        "    }\n"
+        "\n"
+        "    private fun handleVirtualDisplayFailure(): Boolean {\n",
+        "attente de la nouvelle taille (MainService.kt)")
+    ecrire(service, s)
+
+
 def main() -> None:
     racine = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else ".")
     hote = os.environ["RD_HOST"].strip()
@@ -2130,6 +2182,9 @@ def main() -> None:
 
     # 27. application en réception seule
     corriger_reception_seule(racine)
+
+    # 28. image entière dès la première prise de contrôle (Android 14 et plus)
+    corriger_image_doublee(racine)
 
     print("modifications appliquées : serveur, clé, nom « %s », paquet %s, Android %s minimum" % (nom, paquet, sdk_min))
 
