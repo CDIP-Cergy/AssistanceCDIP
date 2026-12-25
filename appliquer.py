@@ -81,6 +81,9 @@ Ce que le script modifie (rien d'autre) :
  27. libs/hbb_common/src/config.rs : application en réception seule (aucune prise de main sur un autre appareil).
  28. flutter/android/.../MainService.kt : image entière dès la première prise de contrôle (Android 14 et plus) : quand la
      taille de l'image change, la recopie d'écran n'est relancée qu'une fois l'ancienne réellement arrêtée par Android.
+ 29. libs/scrap/src/common/android.rs, libs/scrap/src/android/ffi.rs et flutter/android/.../MainService.kt : image nette
+     après une rotation de la tablette : une image de la nouvelle orientation n'est plus lue avec les dimensions de
+     l'ancienne, et la dernière image de l'écran n'est plus perdue quand l'écran ne bouge plus.
 
 Le script s'arrête avec une erreur si un motif attendu est absent : une autre version de RustDesk
 demande de vérifier les modifications avant de les appliquer.
@@ -2079,6 +2082,74 @@ def corriger_image_doublee(racine: pathlib.Path) -> None:
     ecrire(service, s)
 
 
+def corriger_image_rotation(racine: pathlib.Path) -> None:
+    """Image nette après une rotation de la tablette pendant une prise de contrôle.
+
+    Constaté le 25/12/2026 sur la Tab 60 (une rotation sur huit) : image brouillée chez l'aidant, qui restait affichée
+    tant que l'écran de la tablette ne changeait pas. RustDesk ne compare la taille de l'écran à celle de sa capture
+    qu'une fois par seconde ; d'ici là, une image 400 x 640 était lue comme une image 640 x 400 (même nombre d'octets).
+    Désormais la taille est comparée à chaque image : si elle a changé, l'image n'est pas lue et la capture redémarre
+    aussitôt avec la bonne taille (chemin d'erreur existant de video_service.rs : « SWITCH »).
+    Encore faut-il que cette image serve ensuite, car Android n'en envoie une que si l'écran change :
+      - ffi.rs jetait toute image de plus de 100 ms, or la capture met plus de temps à redémarrer. Ce délai protégeait
+        la lecture directe de la mémoire d'Android ; l'image est maintenant copiée, et effacée à l'arrêt de la capture
+        (setFrameRawEnable) : la dernière reçue est toujours celle de l'écran ;
+      - MainService.kt ignorait les images reçues pendant le démarrage du son : l'image est acceptée avant."""
+    capture = racine / "libs/scrap/src/common/android.rs"
+    s = lire(capture)
+    s = remplacer_exactement(
+        s,
+        "        if get_video_raw(&mut self.rgba, &mut self.saved_raw_data).is_some() {\n",
+        "        // Assistance CDIP : apres une rotation, l'image en attente a deja la nouvelle taille. Ne pas la lire avec\n"
+        "        // l'ancienne : l'erreur (autre que WouldBlock) fait redemarrer la capture, qui la lira. Le verrou est garde\n"
+        "        // pendant la lecture : refresh_size() est appele entre l'arret et la reprise de la capture.\n"
+        "        let taille = SCREEN_SIZE.lock().unwrap();\n"
+        "        if (taille.0 as usize, taille.1 as usize) != (self.width(), self.height()) {\n"
+        "            return Err(io::Error::new(\n"
+        "                io::ErrorKind::Other,\n"
+        "                \"screen size changed\",\n"
+        "            ));\n"
+        "        }\n"
+        "        let recue = get_video_raw(&mut self.rgba, &mut self.saved_raw_data).is_some();\n"
+        "        drop(taille);\n"
+        "        if recue {\n",
+        "taille comparée à chaque image (android.rs)")
+    ecrire(capture, s)
+
+    memoire = racine / "libs/scrap/src/android/ffi.rs"
+    s = lire(memoire)
+    s = remplacer_exactement(
+        s,
+        "const MAX_VIDEO_FRAME_TIMEOUT: Duration = Duration::from_millis(100);\n",
+        "// Assistance CDIP : la derniere image recue est toujours celle de l'ecran, quel que soit son age\n"
+        "const MAX_VIDEO_FRAME_TIMEOUT: Duration = Duration::MAX;\n",
+        "dernière image conservée (ffi.rs)")
+    ecrire(memoire, s)
+
+    service = racine / "flutter/android/app/src/main/kotlin/com/carriez/flutter_hbb/MainService.kt"
+    s = lire(service)
+    s = remplacer_exactement(
+        s,
+        "        checkMediaPermission()\n"
+        "        _isStart = true\n"
+        "        FFI.setFrameRawEnable(\"video\",true)\n",
+        "        checkMediaPermission()\n",
+        "image acceptée après le son (MainService.kt)")
+    s = remplacer_exactement(
+        s,
+        "            releaseFailedVideoCapture()\n"
+        "            return false\n"
+        "        }\n",
+        "            releaseFailedVideoCapture()\n"
+        "            return false\n"
+        "        }\n"
+        "        // Assistance CDIP : accepter l'image avant de demarrer le son, sinon la premiere peut etre perdue\n"
+        "        FFI.setFrameRawEnable(\"video\",true)\n"
+        "        _isStart = true\n",
+        "image acceptée avant le son (MainService.kt)")
+    ecrire(service, s)
+
+
 def main() -> None:
     racine = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else ".")
     hote = os.environ["RD_HOST"].strip()
@@ -2202,6 +2273,9 @@ def main() -> None:
 
     # 28. image entière dès la première prise de contrôle (Android 14 et plus)
     corriger_image_doublee(racine)
+
+    # 29. image nette après une rotation de la tablette
+    corriger_image_rotation(racine)
 
     print("modifications appliquées : serveur, clé, nom « %s », paquet %s, Android %s minimum" % (nom, paquet, sdk_min))
 
