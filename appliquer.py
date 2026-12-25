@@ -2094,7 +2094,10 @@ def corriger_image_rotation(racine: pathlib.Path) -> None:
       - ffi.rs jetait toute image de plus de 100 ms, or la capture met plus de temps à redémarrer. Ce délai protégeait
         la lecture directe de la mémoire d'Android ; l'image est maintenant copiée, et effacée à l'arrêt de la capture
         (setFrameRawEnable) : la dernière reçue est toujours celle de l'écran ;
-      - MainService.kt ignorait les images reçues pendant le démarrage du son : l'image est acceptée avant."""
+      - une image déjà lue était oubliée, or la capture redémarre souvent une seconde fois juste après une rotation
+        (OPTION_REFRESH), et aussi à l'arrivée d'un second aidant : ffi.rs la garde, une nouvelle capture la relit ;
+      - MainService.kt ignorait les images reçues pendant le démarrage de la capture et du son : elles sont acceptées
+        dès que l'image est demandée à Android."""
     capture = racine / "libs/scrap/src/common/android.rs"
     s = lire(capture)
     s = remplacer_exactement(
@@ -2114,6 +2117,13 @@ def corriger_image_rotation(racine: pathlib.Path) -> None:
         "        drop(taille);\n"
         "        if recue {\n",
         "taille comparée à chaque image (android.rs)")
+    s = remplacer_exactement(
+        s,
+        "    pub fn new(display: Display) -> io::Result<Capturer> {\n",
+        "    pub fn new(display: Display) -> io::Result<Capturer> {\n"
+        "        // Assistance CDIP : Android n'envoie rien si l'ecran ne change pas, repartir de la derniere image recue\n"
+        "        reuse_last_video_raw();\n",
+        "dernière image relue par une nouvelle capture (android.rs)")
     ecrire(capture, s)
 
     memoire = racine / "libs/scrap/src/android/ffi.rs"
@@ -2124,6 +2134,27 @@ def corriger_image_rotation(racine: pathlib.Path) -> None:
         "// Assistance CDIP : la derniere image recue est toujours celle de l'ecran, quel que soit son age\n"
         "const MAX_VIDEO_FRAME_TIMEOUT: Duration = Duration::MAX;\n",
         "dernière image conservée (ffi.rs)")
+    s = remplacer_exactement(
+        s,
+        "        std::mem::swap(dst, &mut self.data);\n"
+        "        Some(())\n",
+        "        // Assistance CDIP : copie, pour que reuse_last_video_raw() puisse rendre cette image a une nouvelle capture\n"
+        "        dst.clear();\n"
+        "        dst.extend_from_slice(&self.data);\n"
+        "        Some(())\n",
+        "image gardée après lecture (ffi.rs)")
+    s = remplacer_exactement(
+        s,
+        "pub fn get_video_raw<'a>(",
+        "// Assistance CDIP : rend de nouveau lisible la derniere image recue (effacee par setFrameRawEnable)\n"
+        "pub fn reuse_last_video_raw() {\n"
+        "    if let Ok(mut raw) = VIDEO_RAW.lock() {\n"
+        "        raw.ready = raw.enable && !raw.data.is_empty();\n"
+        "    }\n"
+        "}\n"
+        "\n"
+        "pub fn get_video_raw<'a>(",
+        "dernière image de nouveau lisible (ffi.rs)")
     ecrire(memoire, s)
 
     service = racine / "flutter/android/app/src/main/kotlin/com/carriez/flutter_hbb/MainService.kt"
@@ -2137,16 +2168,19 @@ def corriger_image_rotation(racine: pathlib.Path) -> None:
         "image acceptée après le son (MainService.kt)")
     s = remplacer_exactement(
         s,
-        "            releaseFailedVideoCapture()\n"
-        "            return false\n"
-        "        }\n",
-        "            releaseFailedVideoCapture()\n"
-        "            return false\n"
-        "        }\n"
-        "        // Assistance CDIP : accepter l'image avant de demarrer le son, sinon la premiere peut etre perdue\n"
+        "        val videoStarted = if (useVP9) {\n",
+        "        // Assistance CDIP : accepter l'image avant de la demander a Android, sinon la premiere peut etre perdue\n"
         "        FFI.setFrameRawEnable(\"video\",true)\n"
-        "        _isStart = true\n",
-        "image acceptée avant le son (MainService.kt)")
+        "        _isStart = true\n"
+        "        val videoStarted = if (useVP9) {\n",
+        "image acceptée avant la capture (MainService.kt)")
+    s = remplacer_exactement(
+        s,
+        "        if (!videoStarted) {\n",
+        "        if (!videoStarted) {\n"
+        "            FFI.setFrameRawEnable(\"video\",false)\n"
+        "            _isStart = false\n",
+        "capture non démarrée (MainService.kt)")
     ecrire(service, s)
 
 
